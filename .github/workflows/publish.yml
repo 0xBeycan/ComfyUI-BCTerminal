@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  contents: read  # checkout of a private repo: naming one scope sets every other to none
   issues: write
 
 jobs:

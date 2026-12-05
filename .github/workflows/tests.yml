@@ -1,6 +1,6 @@
 name: Tests
 
-# Every check of CLAUDE.md's "Checks", in full, on each pull request to main and on demand.
+# Every gate of CLAUDE.md's "Tests and gates", in full, on each pull request to main and on demand.
 on:
   pull_request:
     branches: [main]
@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@v7
 
       # uv, and the Python .python-version names (uv sync installs it)
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv publishes no moving major tag after v7: pin a full tag.
+      - uses: astral-sh/setup-uv@v10.4.2
 
       - name: Install (uv.lock as committed)
         id: install

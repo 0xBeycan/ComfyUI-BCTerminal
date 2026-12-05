@@ -21,7 +21,7 @@ JavaScript in `web/js/`. `README.md` is the user's page, `docs/development.md` t
 - Every test is light and needs no network and no GPU. The same suite runs on the owner's machine and in CI
   (`.github/workflows/tests.yml`).
 
-## Checks
+## Tests and gates
 
 The gate: a change is done only when these pass, run from the repo root.
 
@@ -31,9 +31,10 @@ uvx ruff check .
 uv run python -m pytest tests -q -rs     # a skip is red
 ```
 
-A bare `pytest` from the repo root fails by design: `tests/pytest.ini` anchors pytest's rootdir at `tests/`,
-because the repo root is itself a package, and `tests/conftest.py` binds the root `__init__.py` as the package
-`bcterminal`, the way ComfyUI loads it. Tests import pack code as `bcterminal.<module>`.
+A bare `pytest` from the repo root is not supported: pytest's rootdir must be `tests/`, which `tests/pytest.ini`
+sets when pytest is given `tests`, because the repo root is itself a package. `tests/conftest.py` binds the root
+`__init__.py` as the package `bcterminal`, the way ComfyUI loads it. Tests import pack code as
+`bcterminal.<module>`.
 
 Demonstration runs (ComfyUI started with the pack, the panel opened in a browser) are not part of the gate and
 run only when the owner asks.
@@ -74,8 +75,9 @@ run only when the owner asks.
   new branches or worktrees unless the owner asks, push and publish only when the owner says so.
 - Work happens on `main` until the owner calls a version the first release. Then `alpha` opens from `main` and
   work moves there; `main` takes `alpha` only through a pull request, only when the owner says so, and only once
-  the PR's `tests` check has passed. A release is cut from `main`.
-- `.github/workflows/tests.yml` runs every check of "Checks" on each pull request to `main` and on demand.
+  the PR's `Tests` check has passed. A release is cut from `main`.
+- `.github/workflows/tests.yml` runs every gate of "Tests and gates" on each pull request to `main` and on
+  demand.
   `.github/workflows/publish.yml` publishes to the Comfy Registry and runs only when started by hand
   (`workflow_dispatch`).
 
@@ -84,7 +86,7 @@ run only when the owner asks.
 - The code is MIT (`LICENSE`). Vendored third-party code keeps its licence file next to it, and the README's
   Licence section names it.
 
-## Start here (temporary: delete this section once the first release is published)
+## Start here (temporary: delete this section once its last step is done)
 
 Work starts on the owner's go, at the first step below not marked done. Each step follows the global rules: its
 plan in chat first, then the owner's go. A step is marked done here, in the same commit, once its check passes.
@@ -118,6 +120,10 @@ the route paths are proposals until the owner confirms them in their step.
 - ComfyUI `server.py`: its origin check (`create_origin_only_middleware`) acts only when the Host is a loopback
   address, and `--enable-cors-header` replaces it with a CORS middleware. `GET /extensions` lists every
   `**/*.js` under each `WEB_DIRECTORY`, and the frontend imports each one.
+- ComfyUI `server.py`, `add_routes`: every PromptServer route is served twice, as registered and under `/api`
+  (`"/api" + route.path`). The frontend's `api.apiURL(route)` and `api.fetchApi` build `api_base + "/api" +
+  route` (Comfy-Org/ComfyUI_frontend, `packages/api-client/src/ComfyApi.ts`), and `api_base` is a subpath when
+  ComfyUI sits behind a reverse proxy at one.
 - ComfyUI `app/logger.py` wraps `sys.stdout` and `sys.stderr` (`LogInterceptor`), keeps the lines and serves them
   at `/internal/logs` (the Logs tab). `folder_paths.get_system_user_directory(name)` gives `user/__<name>`,
   "only accessible via internal API, not through HTTP endpoints".
@@ -142,17 +148,24 @@ the route paths are proposals until the owner confirms them in their step.
    Files: `libs/pty_unix.py` (spawn only), `tests/test_lib_pty_unix.py`.
    Verified by tests on Linux and macOS: the shell leads its own session and the PTY is its controlling terminal;
    `\x03` interrupts `sleep 100` and the shell lives on; `sleep 100 &`, `fg`, Ctrl+Z work; no DeprecationWarning
-   under `-W error` with a second thread running.
+   under `-W error` with a second thread running. macOS runs on the owner's Mac; Linux runs only in CI, which
+   fires on a pull request to `main` or by hand, while work happens on `main` without pull requests. So each CI
+   result needs a push on the owner's word, then `gh workflow run tests.yml`, unless the owner adds a
+   `push: branches: [main]` trigger (decided here).
 
 2. **Unix PTY backend.** Non-blocking reads on the event loop (`loop.add_reader`), writes, resize (`TIOCSWINSZ`
    on the master; the kernel sends SIGWINCH), exit detection, close (SIGHUP to the process group, SIGKILL after a
    grace period, `waitpid`: no zombie). The shell comes from the server side only: `BCTERMINAL_SHELL`, else
    `$SHELL`, else the login shell from `pwd`, else `/bin/sh`; `TERM=xterm-256color`; cwd ComfyUI's base
    directory. Add `tests/test_layers.py` (ComfyUI imports only in `nodes/`, `libs/` never imports `nodes/`, every
-   pack import relative) and a CI matrix: ubuntu and macos, Python 3.14 and 3.10.
+   pack import relative) and a CI matrix: ubuntu and macos, Python 3.14 and 3.10. The matrix is the owner's
+   spending decision, put to the owner here: on a private repo every minute counts against the account's Actions
+   quota at its runner's rate (per minute: Linux $0.006, Windows $0.010, macOS $0.062;
+   https://docs.github.com/en/billing/reference/actions-runner-pricing, 2026-12-05), and macOS already runs on
+   the owner's Mac.
    Files: `libs/pty_unix.py`, `tests/test_lib_pty_unix.py`, `tests/test_layers.py`, `.github/workflows/tests.yml`.
    Verified by: an echo round trip; `stty size` reports a resize; after close no process of the group is left
-   (`os.killpg(pgid, 0)` raises `ProcessLookupError`) and no zombie.
+   (`os.killpg(pgid, 0)` raises `ProcessLookupError`) and no zombie. Locally on macOS; in CI as in step 1.
 
 3. **Windows PTY backend** through pywinpty (ConPTY, Windows 10 1809+): reads on a thread, handed to the loop with
    `call_soon_threadsafe`; resize; output drained before close; the process tree ended. Shell:
@@ -161,7 +174,9 @@ the route paths are proposals until the owner confirms them in their step.
    `requirements.txt`. CI matrix gains windows.
    Files: `libs/pty_windows.py`, `tests/test_lib_pty_windows.py`, `pyproject.toml`, `requirements.txt`,
    `uv.lock`, the workflow.
-   Verified by: step 2's tests on windows-latest in CI (the Mac cannot run them: say so in the report).
+   Verified by: step 2's tests on windows-latest in CI, run as in step 1 (a push on the owner's word, then
+   `gh workflow run tests.yml`); the Windows minutes are part of step 2's spending decision. The Mac cannot run
+   them: say so in the report.
 
 4. **Shell sessions.** A registry of shells: a random id each; create (with a cap, e.g. 10), list, delete (ends
    the shell). A shell outlives its WebSocket; one WebSocket is attached at a time and only it gets the output,
@@ -182,8 +197,11 @@ the route paths are proposals until the owner confirms them in their step.
      `folder_paths.get_system_user_directory("bcterminal")`, which no HTTP route serves, and log only that file's
      path.
    - Login: entered once in the panel; compared in constant time (`hmac.compare_digest`); a random session token
-     in a cookie (HttpOnly, SameSite=Strict, Path `/bcterminal`, Secure over https), held in memory: a restart of
-     ComfyUI asks again.
+     in a cookie with a pack-specific name (HttpOnly, SameSite=Strict, Path `/`, Secure over https), held in
+     memory: a restart of ComfyUI asks again. Path `/` because the browser reaches the routes as
+     `/api/bcterminal/...`, under a proxy's subpath too (Facts); a narrower path would drop the cookie.
+   - Every rule is enforced inside the handlers (one shared check each handler calls first), never by a
+     middleware keyed on a path prefix, which would miss the `/api` copy of each route.
    - Wrong passwords slow down: the delay doubles per failure up to a cap, counted per client address and in
      total (behind a proxy every client has one address), checked one at a time; a success resets it.
    - Host and Origin on every request and on the WebSocket upgrade: the Host is a loopback name or a listen
@@ -198,14 +216,19 @@ the route paths are proposals until the owner confirms them in their step.
 
 6. **Routes and lifecycle.** `nodes/terminal.py` registers on `PromptServer.instance.routes`, called from the
    root `__init__`: `GET /bcterminal/status`, `POST /bcterminal/login`, `GET` and `POST /bcterminal/shells`,
-   `DELETE /bcterminal/shells/{id}`, `GET /bcterminal/shells/{id}/ws`. On the socket, binary frames carry PTY
+   `DELETE /bcterminal/shells/{id}`, `GET /bcterminal/shells/{id}/ws`; ComfyUI also serves each under `/api`
+   (Facts), the form the frontend calls through `api.apiURL`/`api.fetchApi`. On the socket, binary frames carry PTY
    bytes both ways and text frames carry JSON control messages (resize from the client; exit from the server).
    Every PTY is ended on ComfyUI's shutdown (the app's on_shutdown, and `atexit`). aiohttp joins the dev group at
    a version ComfyUI's requirements allow.
    Files: `nodes/terminal.py`, `__init__.py`, `tests/test_node_terminal.py`, `tests/test_package.py`.
-   Verified by: route tests on an aiohttp test server (every security rule end to end, the WebSocket included);
-   one test against ComfyUI's own `PromptServer` from a checkout pinned in CI (`COMFYUI_REF`, as the other packs
-   do); no child process left after the app shuts down.
+   Verified by: route tests on an aiohttp test server that registers the routes the way ComfyUI's `add_routes`
+   does, as registered and under `/api` (written from its behaviour, not copied: ComfyUI is GPL-3.0): every
+   security rule end to end on both `/bcterminal/*` and `/api/bcterminal/*`, the WebSocket included; no child
+   process left after the app shuts down. A test against ComfyUI's real `PromptServer` is not in the suite: its
+   `server.py` imports `comfy.model_management`, so torch and ComfyUI's requirements, which the light suite
+   leaves out. If the owner wants one (decided here), it is its own CI job with a pinned ComfyUI checkout
+   (`COMFYUI_REF`) and CPU torch, as the other packs do, outside the local gate.
 
 7. **Frontend.** `web/js/terminal.js` registers the `bottomPanelTabs` tab "Terminal". Inside: a VS Code-like
    strip (a tab per shell, `+`, `x`; a tab closes when its shell exits), xterm.js with the fit addon (a
@@ -230,17 +253,19 @@ the route paths are proposals until the owner confirms them in their step.
    https://github.com/0xBeycan/ComfyUI-BCVideoNodes). `docs/development.md` follows the final checks.
    Verified by: every setting and rule in the README exists in the code and has a test.
 
-9. **ComfyUI-Docker integration** (work in the owner's 0xBeycan/ComfyUI-Docker repo, after this pack's first
-   release). The image puts Caddy auth in front of ComfyUI, so it enables the pack through the opt-in (with
-   `BCTERMINAL_ALLOWED_HOSTS` and a password it sets), then drops its own Jupyter-based Terminal tab and the
-   Jupyter terminal path in Caddy. This pack never depends on the image and reads nothing image-specific.
-   Verified by: the image's own checks and smoke test.
+9. **Release** (on the owner's word). First the owner decides to make the repo public: the `pyproject.toml`
+   URLs, the `[tool.comfy] Icon` URL (raw.githubusercontent.com), the Manager entry and git installs all need
+   public access. Then `icon.png` (400x400, as the other packs) and `[tool.comfy] Icon`; the version the owner
+   names; `comfy node publish` or `publish.yml` started by hand. The registry may still mark the pack Flagged,
+   as it did comfy-pilot and comfyui-rb-command; the README's security model is what its reviewers read. Then a
+   pull request adding the pack to Comfy-Org/ComfyUI-Manager's `custom-node-list.json` (older Manager versions
+   and git installs). When the owner calls it the first release, `alpha` opens from `main`.
+   Verified by: the repo is public; the registry page and the Manager PR exist; `uv sync`, ruff and the suite
+   pass on `main`.
 
-10. **Release** (on the owner's word). `icon.png` (400x400, as the other packs) and `[tool.comfy] Icon`; the
-    version the owner names; `comfy node publish` or `publish.yml` started by hand. The registry may still mark
-    the pack Flagged, as it did comfy-pilot and comfyui-rb-command; the README's security model is what its
-    reviewers read. Then a pull request adding the pack to Comfy-Org/ComfyUI-Manager's `custom-node-list.json`
-    (older Manager versions and git installs). When the owner calls it the first release, `alpha` opens from
-    `main`. Last: the lasting rules of this plan (the security model, the settings) move into the sections above,
-    and this section is deleted.
-    Verified by: the registry page and the Manager PR exist; `uv sync`, ruff and the suite pass on `main`.
+10. **ComfyUI-Docker integration** (work in the owner's 0xBeycan/ComfyUI-Docker repo, after step 9). The image
+    puts Caddy auth in front of ComfyUI, so it enables the pack through the opt-in (with
+    `BCTERMINAL_ALLOWED_HOSTS` and a password it sets), then drops its own Jupyter-based Terminal tab and the
+    Jupyter terminal path in Caddy. This pack never depends on the image and reads nothing image-specific.
+    Verified by: the image's own checks and smoke test. Last: the lasting rules of this plan (the security
+    model, the settings) move into the sections above, and this section is deleted.
