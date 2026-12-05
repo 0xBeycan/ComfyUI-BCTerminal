@@ -19,6 +19,7 @@ From the repo root:
 
 ```
 uvx ruff check .                                # lint
+uvx ty@1.2.0 check                              # typecheck, against requires-python (3.10)
 uv run python -m pytest tests --testmon -q -rs  # the tests a change affects; a skip is a failure
 uv run python -m pytest tests -q -rs            # every test, as CI runs them
 ```

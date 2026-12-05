@@ -22,6 +22,13 @@ dev = [
     "pytest-testmon>=2.2.0",
 ]
 
+# The tests import the pack as `bcterminal`, a name tests/conftest.py binds at run time.
+[[tool.ty.overrides]]
+include = ["tests"]
+
+[tool.ty.overrides.analysis]
+allowed-unresolved-imports = ["bcterminal.**"]
+
 [tool.ruff.lint.per-file-ignores]
 # ComfyUI loads the repo folder (ComfyUI-BCTerminal, not a Python identifier) as the package, so every package
 # path in the pack starts with that name: N999 would flag each __init__.py.

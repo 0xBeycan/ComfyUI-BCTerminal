@@ -25,16 +25,18 @@ JavaScript in `web/js/`. `README.md` is the user's page, `docs/development.md` t
 
 ## Tests and gates
 
-The gate of a change: lint and the tests the change affects, run from the repo root. A change is done only
+The gate of a change: lint, typecheck and the tests the change affects, run from the repo root. A change is done only
 when these pass.
 
 ```
 uv sync
 uvx ruff check .
+uvx ty@1.2.0 check
 uv run python -m pytest tests --testmon -q -rs     # affected tests only; a skip is red
 ```
 
-pytest-testmon records which code each test runs in `.testmondata` (git-ignored) and selects only the tests
+ty is pinned to an exact version, raised as its own change; it takes the Python version from
+`requires-python`, so it also holds the code to 3.10. pytest-testmon records which code each test runs in `.testmondata` (git-ignored) and selects only the tests
 a change reaches; its first run, and a run without that file, runs them all. The full suite
 (`uv run python -m pytest tests -q -rs`) runs in CI on every pull request to `main` and before a release.
 

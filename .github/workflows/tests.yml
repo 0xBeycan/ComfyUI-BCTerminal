@@ -28,6 +28,10 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uvx ruff check .
 
+      - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uvx ty@1.2.0 check
+
       - name: Tests (a skip is red)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: bash  # -eo pipefail: pytest's exit code survives the tee
