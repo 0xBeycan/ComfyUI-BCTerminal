@@ -17,7 +17,10 @@ Repository = "https://github.com/0xBeycan/ComfyUI-BCTerminal"
 
 [dependency-groups]
 # the tests (uv sync installs this group by default)
-dev = ["pytest"]
+dev = [
+    "pytest",
+    "pytest-testmon>=2.2.0",
+]
 
 [tool.ruff.lint.per-file-ignores]
 # ComfyUI loads the repo folder (ComfyUI-BCTerminal, not a Python identifier) as the package, so every package
@@ -28,4 +31,6 @@ dev = ["pytest"]
 [tool.comfy]
 PublisherId = "beycanai"
 DisplayName = "ComfyUI-BCTerminal"
+# The ComfyUI version the pack is built and tested on; nothing older is promised.
+requires-comfyui = ">=0.47.0"
 Icon = ""

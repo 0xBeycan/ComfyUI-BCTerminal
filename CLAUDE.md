@@ -1,8 +1,8 @@
 # ComfyUI-BCTerminal
 
 A ComfyUI extension pack with no nodes: a terminal in the ComfyUI web frontend's bottom panel, next to Logs, like
-VS Code's (a tab per shell, `+` opens one, `x` ends it), in any ComfyUI install on Linux, macOS and Windows, safe
-by default. The backend runs inside ComfyUI's own aiohttp server (PromptServer routes); the frontend is plain
+VS Code's (a tab per shell, `+` opens one, `x` ends it), in any install of ComfyUI 0.47.0 or later on Linux, macOS
+and Windows, safe by default. The backend runs inside ComfyUI's own aiohttp server (PromptServer routes); the frontend is plain
 JavaScript in `web/js/`. `README.md` is the user's page, `docs/development.md` the developer's.
 
 ## Development and test environment
@@ -14,6 +14,8 @@ JavaScript in `web/js/`. `README.md` is the user's page, `docs/development.md` t
 - The pack itself runs on the Python of the user's ComfyUI: `requires-python` is ComfyUI's floor (`>=3.10`), so
   the pack's code uses no syntax or standard-library API newer than 3.10. ruff takes its target version from
   `requires-python`.
+- The target ComfyUI version is v0.47.0: `[tool.comfy] requires-comfyui = ">=0.47.0"`. Facts about ComfyUI
+  and any check against it use this version; nothing older is promised. Raising it is its own change.
 - Node: pnpm, never npm or yarn, if a JavaScript tool is ever needed. The frontend needs none: ComfyUI serves
   `web/` as it is, nothing is built. Third-party JavaScript is vendored as files, at pinned versions, with their
   checksums and licences.
@@ -23,13 +25,18 @@ JavaScript in `web/js/`. `README.md` is the user's page, `docs/development.md` t
 
 ## Tests and gates
 
-The gate: a change is done only when these pass, run from the repo root.
+The gate of a change: lint and the tests the change affects, run from the repo root. A change is done only
+when these pass.
 
 ```
 uv sync
 uvx ruff check .
-uv run python -m pytest tests -q -rs     # a skip is red
+uv run python -m pytest tests --testmon -q -rs     # affected tests only; a skip is red
 ```
+
+pytest-testmon records which code each test runs in `.testmondata` (git-ignored) and selects only the tests
+a change reaches; its first run, and a run without that file, runs them all. The full suite
+(`uv run python -m pytest tests -q -rs`) runs in CI on every pull request to `main` and before a release.
 
 A bare `pytest` from the repo root is not supported: pytest's rootdir must be `tests/`, which `tests/pytest.ini`
 sets when pytest is given `tests`, because the repo root is itself a package. `tests/conftest.py` binds the root
@@ -96,7 +103,7 @@ plan in chat first, then the owner's go. A step is marked done here, in the same
 A bottom-panel tab "Terminal" next to Logs: VS Code-like tabs, one shell per tab, `+` new, `x` close (ends the
 shell); Ctrl+C and job control work; the terminal follows the panel's size; a closed or reloaded page reconnects
 to its shells and sees their recent output; ComfyUI's shortcuts do not take the keys while the terminal has
-focus. It works in any ComfyUI install (Linux, macOS, Windows), depends on nothing outside the pack, and is safe
+focus. It works in any install of ComfyUI 0.47.0 or later (Linux, macOS, Windows), depends on nothing outside the pack, and is safe
 by default. The security model is the pack's main selling point. The setting names below (`BCTERMINAL_*`) and
 the route paths are proposals until the owner confirms them in their step.
 

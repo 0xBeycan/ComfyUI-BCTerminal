@@ -10,7 +10,7 @@ Python 3.14 (the latest patch except 3.14.1) through [uv](https://docs.astral.sh
 uv sync
 ```
 
-`uv sync` creates `.venv` from `pyproject.toml` and `uv.lock`, with the `dev` group (pytest). The pack itself
+`uv sync` creates `.venv` from `pyproject.toml` and `uv.lock`, with the `dev` group (pytest, pytest-testmon). The pack itself
 runs on the Python of the ComfyUI it is installed in, 3.10 or later.
 
 ## Checks
@@ -18,8 +18,9 @@ runs on the Python of the ComfyUI it is installed in, 3.10 or later.
 From the repo root:
 
 ```
-uvx ruff check .                      # lint
-uv run python -m pytest tests -q -rs  # the tests; a skip is a failure
+uvx ruff check .                                # lint
+uv run python -m pytest tests --testmon -q -rs  # the tests a change affects; a skip is a failure
+uv run python -m pytest tests -q -rs            # every test, as CI runs them
 ```
 
 Run pytest as `python -m pytest tests`: `tests/pytest.ini` anchors pytest's rootdir at `tests/`, because the repo
