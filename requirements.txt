@@ -1,0 +1,1 @@
+# The packages the pack uses that ComfyUI does not ship (the same as pyproject.toml's dependencies). None yet.

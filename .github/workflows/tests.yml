@@ -1,0 +1,38 @@
+name: Tests
+
+# Every check of CLAUDE.md's "Checks", in full, on each pull request to main and on demand.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # uv, and the Python .python-version names (uv sync installs it)
+      - uses: astral-sh/setup-uv@v10
+
+      - name: Install (uv.lock as committed)
+        id: install
+        run: uv sync --locked
+
+      # Each check runs even when an earlier one failed, so one run reports all of them.
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uvx ruff check .
+
+      - name: Tests (a skip is red)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash  # -eo pipefail: pytest's exit code survives the tee
+        run: |
+          uv run python -m pytest tests -q -rs 2>&1 | tee pytest.log
+          if grep -qE '[0-9]+ skipped' pytest.log; then
+            echo "::error::a skip means a dependency is not installed"
+            exit 1
+          fi

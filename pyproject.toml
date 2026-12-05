@@ -1,0 +1,31 @@
+[project]
+name = "comfyui-bcterminal"
+version = "0.0.0"
+description = "A terminal in ComfyUI's bottom panel, next to Logs: VS Code-like tabs, one shell each, on Linux, macOS and Windows. Safe by default: loopback only unless opted in, and behind its own password."
+authors = [{ name = "0xBeycan" }]
+license = { text = "MIT" }
+readme = "README.md"
+# The floor of the Python ComfyUI runs on (ComfyUI's own requires-python); development uses 3.14.
+requires-python = ">=3.10"
+# The packages the pack uses that ComfyUI does not ship (the same as requirements.txt). None yet.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/0xBeycan/ComfyUI-BCTerminal"
+Repository = "https://github.com/0xBeycan/ComfyUI-BCTerminal"
+"Bug Tracker" = "https://github.com/0xBeycan/ComfyUI-BCTerminal/issues"
+
+[dependency-groups]
+# the tests (uv sync installs this group by default)
+dev = ["pytest"]
+
+[tool.ruff.lint.per-file-ignores]
+# ComfyUI loads the repo folder (ComfyUI-BCTerminal, not a Python identifier) as the package, so every package
+# path in the pack starts with that name: N999 would flag each __init__.py.
+"__init__.py" = ["N999"]
+
+# ComfyUI Registry metadata (https://docs.comfy.org/registry/publishing)
+[tool.comfy]
+PublisherId = "beycanai"
+DisplayName = "ComfyUI-BCTerminal"
+Icon = ""
