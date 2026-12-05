@@ -1,8 +1,10 @@
 name: Publish to Comfy registry
 
-# Started by hand only, on the owner's word: no trigger fires on its own.
+# Publishes when a GitHub Release is published, as ComfyUI-BCNodes and ComfyUI-BCVideoNodes do, or by hand.
 on:
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read  # checkout of a private repo: naming one scope sets every other to none

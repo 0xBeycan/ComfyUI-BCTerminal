@@ -85,8 +85,8 @@ run only when the owner asks.
   the PR's `Tests` check has passed. A release is cut from `main`.
 - `.github/workflows/tests.yml` runs every gate of "Tests and gates" on each pull request to `main` and on
   demand.
-  `.github/workflows/publish.yml` publishes to the Comfy Registry and runs only when started by hand
-  (`workflow_dispatch`).
+  `.github/workflows/publish.yml` publishes to the Comfy Registry when a GitHub Release is published, as in
+  ComfyUI-BCNodes and ComfyUI-BCVideoNodes, or when started by hand (`workflow_dispatch`).
 
 ## Licences
 
@@ -263,7 +263,7 @@ the route paths are proposals until the owner confirms them in their step.
 9. **Release** (on the owner's word). First the owner decides to make the repo public: the `pyproject.toml`
    URLs, the `[tool.comfy] Icon` URL (raw.githubusercontent.com), the Manager entry and git installs all need
    public access. Then `icon.png` (400x400, as the other packs) and `[tool.comfy] Icon`; the version the owner
-   names; `comfy node publish` or `publish.yml` started by hand. The registry may still mark the pack Flagged,
+   names, as a GitHub Release, which runs `publish.yml`. The registry may still mark the pack Flagged,
    as it did comfy-pilot and comfyui-rb-command; the README's security model is what its reviewers read. Then a
    pull request adding the pack to Comfy-Org/ComfyUI-Manager's `custom-node-list.json` (older Manager versions
    and git installs). When the owner calls it the first release, `alpha` opens from `main`.
