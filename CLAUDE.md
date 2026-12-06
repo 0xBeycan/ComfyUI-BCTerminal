@@ -40,9 +40,9 @@ ty is pinned to an exact version, raised as its own change; it takes the Python 
 a change reaches; its first run, and a run without that file, runs them all. The full suite
 (`uv run python -m pytest tests -q -rs`) runs in CI on every pull request to `main` and before a release.
 
-A bare `pytest` from the repo root is not supported: pytest's rootdir must be `tests/`, which `tests/pytest.ini`
-sets when pytest is given `tests`, because the repo root is itself a package. `tests/conftest.py` binds the root
-`__init__.py` as the package `bcterminal`, the way ComfyUI loads it. Tests import pack code as
+pytest's config is `[tool.pytest]` in `pyproject.toml`, so the repo root is its rootdir and pytest-testmon traces the
+pack's modules, not only `tests/`. The repo root is itself a package: `tests/conftest.py` collects it as a plain
+directory and binds the root `__init__.py` as the package `bcterminal`, the way ComfyUI loads it. Tests import pack code as
 `bcterminal.<module>`.
 
 Demonstration runs (ComfyUI started with the pack, the panel opened in a browser) are not part of the gate and

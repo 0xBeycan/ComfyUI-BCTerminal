@@ -34,6 +34,11 @@ allowed-unresolved-imports = ["bcterminal.**"]
 # path in the pack starts with that name: N999 would flag each __init__.py.
 "__init__.py" = ["N999"]
 
+# Tests: the repo root is pytest's rootdir, so pytest-testmon, which traces only files under the rootdir, sees the
+# pack's modules and not only tests/. tests/conftest.py keeps pytest from importing the root __init__.py as a package.
+[tool.pytest]
+testpaths = ["tests"]
+
 # ComfyUI Registry metadata (https://docs.comfy.org/registry/publishing)
 [tool.comfy]
 PublisherId = "beycanai"

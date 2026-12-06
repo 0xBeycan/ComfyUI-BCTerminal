@@ -24,5 +24,6 @@ uv run python -m pytest tests --testmon -q -rs  # the tests a change affects; a 
 uv run python -m pytest tests -q -rs            # every test, as CI runs them
 ```
 
-Run pytest as `python -m pytest tests`: `tests/pytest.ini` anchors pytest's rootdir at `tests/`, because the repo
-root is itself a package, and `tests/conftest.py` binds it as `bcterminal`, the way ComfyUI loads it.
+pytest's config is `[tool.pytest]` in `pyproject.toml`, so the repo root is its rootdir and pytest-testmon traces the
+pack's modules. The repo root is itself a package: `tests/conftest.py` collects it as a plain directory and binds it
+as `bcterminal`, the way ComfyUI loads it.
