@@ -84,6 +84,21 @@ run only when the owner asks.
 - A value that can differ between installs is a setting (an environment variable read at startup), not a
   constant.
 
+## Untrusted input
+
+Every route is reachable by any client that reaches ComfyUI, and a saved workflow is a file from a stranger, so
+every request field, query value, header and frontend setting is untrusted. These hold for all code, before and
+after the security model of the steps below:
+
+- A value that reaches the file system is resolved with `os.path.realpath` and must stay, by `os.path.commonpath`,
+  inside the one folder it may use, links followed, before anything is read, written, renamed, deleted or
+  listed. A folder outside comes only from a setting the machine's owner sets at startup (an environment
+  variable), never from a request.
+- Nothing a request supplies is run, imported or handed to a shell as a command: requests carry ids, keystrokes
+  for an attached, authenticated shell, and sizes; the shell and its arguments come from the server's settings.
+- Secrets stay on the server and no route returns them; a check compares in constant time.
+- Reads count as much as writes. A fix for one finding sweeps the whole pack for every place of the same kind.
+
 ## Git
 
 - The owner's global rules (user-level Claude configuration) apply: work and commit on the checked-out branch, no
