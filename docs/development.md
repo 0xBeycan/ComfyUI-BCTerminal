@@ -2,26 +2,31 @@
 
 The repository layout and its rules are in [CLAUDE.md](../CLAUDE.md), the one place they are kept.
 
-## Install
+## Environment
 
-Python 3.14 (the latest patch except 3.14.1) through [uv](https://docs.astral.sh/uv/), from the repo root:
+The checks run in the node pack development container of
+[ComfyUI-Docker](https://github.com/0xBeycan/ComfyUI-Docker) (`dev/`, its README's "Developing node packs"): it
+mounts the folder that holds this repo at `/work` and loads the pack into its ComfyUI. Open a shell in it, from
+ComfyUI-Docker's `dev/`:
 
 ```
-uv sync
+docker compose exec -w /work/ComfyUI-BCTerminal comfyui bash
 ```
 
-`uv sync` creates `.venv` from `pyproject.toml` and `uv.lock`, with the `dev` group (pytest, pytest-testmon). The pack itself
-runs on the Python of the ComfyUI it is installed in, 3.10 or later.
+The container's Python is ComfyUI's 3.14, with pytest and pytest-testmon; its caches stay in its cache volume, so
+nothing is written into the repo. The pack itself runs on the Python of the ComfyUI it is installed in, 3.10 or
+later. CI builds its own environment with uv from `pyproject.toml` and `uv.lock` (`uv sync --locked`).
 
 ## Checks
 
-From the repo root:
+From the repo root, inside the container:
 
 ```
-uvx ruff check .                                # lint
-uvx ty@1.2.0 check                              # typecheck, against requires-python (3.10)
-uv run python -m pytest tests --testmon -q -rs  # the tests a change affects; a skip is a failure
-uv run python -m pytest tests -q -rs            # every test, as CI runs them
+uv tool run ruff check .                                       # lint
+uv tool run ty@1.2.0 check                                     # typecheck, against requires-python (3.10)
+TESTMON_DATAFILE=/cache/testmon/comfyui-bcterminal \
+  python -m pytest tests --testmon -q -rs                      # the tests a change affects; a skip is a failure
+python -m pytest tests -q -rs                                  # every test, as CI runs them
 ```
 
 pytest's config is `[tool.pytest]` in `pyproject.toml`, so the repo root is its rootdir and pytest-testmon traces the

@@ -7,10 +7,15 @@ JavaScript in `web/js/`. `README.md` is the user's page, `docs/development.md` t
 
 ## Development and test environment
 
-- Python 3.14, the latest patch except 3.14.1, managed with uv: `uv sync` builds `.venv` from `pyproject.toml`
-  and `uv.lock` (pytest in the `dev` group), `uv run` runs in it, `uvx` runs tools (ruff). `.python-version`
-  holds `3.14`. pip is not used. A dependency is added with `uv add` (a test-only one with `uv add --dev`); a
-  runtime one also goes into `requirements.txt`, which ComfyUI-Manager and git installs read.
+- Development and tests run in the node pack development container of 0xBeycan/ComfyUI-Docker (`dev/`, built
+  on `beycanai/comfyui:mac-*`): it mounts this repo at `/work/ComfyUI-BCTerminal` and loads it into its ComfyUI.
+  The gate runs there on ComfyUI's Python 3.14 (`/opt/venv`, which carries pytest and pytest-testmon); ruff and
+  ty run through `uv tool run`. Nothing is installed or cached in the repo folder: no `.venv`, and the bytecode,
+  lint and testmon files live in the container's cache volume. pip is not used.
+- CI builds its own environment with uv from `pyproject.toml` and `uv.lock` (`uv sync --locked`, pytest in the
+  `dev` group; `.python-version` holds `3.14`). A dependency is added in the container with `uv add --no-sync`
+  (a test-only one with `--dev`), which makes no `.venv`; a runtime one also goes into `requirements.txt`, which
+  ComfyUI-Manager and git installs read and the container installs at start.
 - The pack itself runs on the Python of the user's ComfyUI: `requires-python` is ComfyUI's floor (`>=3.10`), so
   the pack's code uses no syntax or standard-library API newer than 3.10. ruff takes its target version from
   `requires-python`.
@@ -20,25 +25,26 @@ JavaScript in `web/js/`. `README.md` is the user's page, `docs/development.md` t
   `web/` as it is, nothing is built. Third-party JavaScript is vendored as files, at pinned versions, with their
   checksums and licences.
 - Everything in the repo is English: code, identifiers, comments, commit messages, logs, error strings.
-- Every test is light and needs no network and no GPU. The same suite runs on the owner's machine and in CI
-  (`.github/workflows/tests.yml`).
+- Every test is light and needs no network and no GPU. The same suite runs in the development container and in
+  CI (`.github/workflows/tests.yml`).
 
 ## Tests and gates
 
-The gate of a change: lint, typecheck and the tests the change affects, run from the repo root. A change is done only
-when these pass.
+The gate of a change: lint, typecheck and the tests the change affects, run from the repo root inside the
+development container (`docker compose exec -w /work/ComfyUI-BCTerminal comfyui bash`, from ComfyUI-Docker's
+`dev/`). A change is done only when these pass.
 
 ```
-uv sync
-uvx ruff check .
-uvx ty@1.2.0 check
-uv run python -m pytest tests --testmon -q -rs     # affected tests only; a skip is red
+uv tool run ruff check .
+uv tool run ty@1.2.0 check
+TESTMON_DATAFILE=/cache/testmon/comfyui-bcterminal python -m pytest tests --testmon -q -rs   # affected tests only; a skip is red
 ```
 
 ty is pinned to an exact version, raised as its own change; it takes the Python version from
-`requires-python`, so it also holds the code to 3.10. pytest-testmon records which code each test runs in `.testmondata` (git-ignored) and selects only the tests
-a change reaches; its first run, and a run without that file, runs them all. The full suite
-(`uv run python -m pytest tests -q -rs`) runs in CI on every pull request to `main` and before a release.
+`requires-python`, so it also holds the code to 3.10. pytest-testmon records which code each test runs in
+`TESTMON_DATAFILE` (the container's cache volume, one file per pack) and selects only the tests a change reaches;
+its first run, and a run without that file, runs them all. The full suite (`python -m pytest tests -q -rs`) runs
+in CI on every pull request to `main` and before a release.
 
 pytest's config is `[tool.pytest]` in `pyproject.toml`, so the repo root is its rootdir and pytest-testmon traces the
 pack's modules, not only `tests/`. The repo root is itself a package: `tests/conftest.py` collects it as a plain
@@ -81,7 +87,8 @@ run only when the owner asks.
 ## Git
 
 - The owner's global rules (user-level Claude configuration) apply: work and commit on the checked-out branch, no
-  new branches or worktrees unless the owner asks, push and publish only when the owner says so.
+  new branches or worktrees unless the owner asks, push after each verified commit (`main` tracks `origin`),
+  publish only when the owner says so.
 - Work happens on `main` until the owner calls a version the first release. Then `alpha` opens from `main` and
   work moves there; `main` takes `alpha` only through a pull request, only when the owner says so, and only once
   the PR's `Tests` check has passed. A release is cut from `main`.
@@ -157,10 +164,11 @@ the route paths are proposals until the owner confirms them in their step.
    Files: `libs/pty_unix.py` (spawn only), `tests/test_lib_pty_unix.py`.
    Verified by tests on Linux and macOS: the shell leads its own session and the PTY is its controlling terminal;
    `\x03` interrupts `sleep 100` and the shell lives on; `sleep 100 &`, `fg`, Ctrl+Z work; no DeprecationWarning
-   under `-W error` with a second thread running. macOS runs on the owner's Mac; Linux runs only in CI, which
-   fires on a pull request to `main` or by hand, while work happens on `main` without pull requests. So each CI
-   result needs a push on the owner's word, then `gh workflow run tests.yml`, unless the owner adds a
-   `push: branches: [main]` trigger (decided here).
+   under `-W error` with a second thread running. Linux runs in the development container. macOS cannot run
+   there: whether its tests run on a CI macOS runner (spending, step 2) or on the Mac as a host exception the
+   owner approves is decided here. CI fires on a pull request to `main` or by hand, while work happens on `main`
+   without pull requests, so a CI result needs `gh workflow run tests.yml` after the push, unless the owner adds
+   a `push: branches: [main]` trigger (decided here).
 
 2. **Unix PTY backend.** Non-blocking reads on the event loop (`loop.add_reader`), writes, resize (`TIOCSWINSZ`
    on the master; the kernel sends SIGWINCH), exit detection, close (SIGHUP to the process group, SIGKILL after a
@@ -170,11 +178,12 @@ the route paths are proposals until the owner confirms them in their step.
    pack import relative) and a CI matrix: ubuntu and macos, Python 3.14 and 3.10. The matrix is the owner's
    spending decision, put to the owner here: on a private repo every minute counts against the account's Actions
    quota at its runner's rate (per minute: Linux $0.006, Windows $0.010, macOS $0.062;
-   https://docs.github.com/en/billing/reference/actions-runner-pricing, 2026-12-05), and macOS already runs on
-   the owner's Mac.
+   https://docs.github.com/en/billing/reference/actions-runner-pricing, 2026-12-05); where macOS runs is
+   step 1's decision.
    Files: `libs/pty_unix.py`, `tests/test_lib_pty_unix.py`, `tests/test_layers.py`, `.github/workflows/tests.yml`.
    Verified by: an echo round trip; `stty size` reports a resize; after close no process of the group is left
-   (`os.killpg(pgid, 0)` raises `ProcessLookupError`) and no zombie. Locally on macOS; in CI as in step 1.
+   (`os.killpg(pgid, 0)` raises `ProcessLookupError`) and no zombie. Linux in the development container;
+   macOS and CI as in step 1.
 
 3. **Windows PTY backend** through pywinpty (ConPTY, Windows 10 1809+): reads on a thread, handed to the loop with
    `call_soon_threadsafe`; resize; output drained before close; the process tree ended. Shell:
@@ -183,8 +192,8 @@ the route paths are proposals until the owner confirms them in their step.
    `requirements.txt`. CI matrix gains windows.
    Files: `libs/pty_windows.py`, `tests/test_lib_pty_windows.py`, `pyproject.toml`, `requirements.txt`,
    `uv.lock`, the workflow.
-   Verified by: step 2's tests on windows-latest in CI, run as in step 1 (a push on the owner's word, then
-   `gh workflow run tests.yml`); the Windows minutes are part of step 2's spending decision. The Mac cannot run
+   Verified by: step 2's tests on windows-latest in CI, run as in step 1 (`gh workflow run tests.yml` after the
+   push); the Windows minutes are part of step 2's spending decision. The Mac cannot run
    them: say so in the report.
 
 4. **Shell sessions.** A registry of shells: a random id each; create (with a cap, e.g. 10), list, delete (ends
