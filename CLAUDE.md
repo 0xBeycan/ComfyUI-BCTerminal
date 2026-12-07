@@ -118,6 +118,18 @@ after the security model below:
   demand.
   `.github/workflows/publish.yml` publishes to the Comfy Registry when a GitHub Release is published, as in
   ComfyUI-BCNodes and ComfyUI-BCVideoNodes, or when started by hand (`workflow_dispatch`).
+- A bug found in ComfyUI or its frontend gets a cheap check first, in the clones under `../upstream/` (`origin` the
+  fork, `upstream` Comfy-Org; `git fetch upstream` first), never in a new clone: `git log -L` on the lines that cause
+  it shows the commit and pull request that wrote them (on purpose or not), and one `gh pr list --search` on that
+  file shows a fix already open or merged. If it is a bug, the owner is told in one message: the pack works around it
+  now, the workaround names the upstream pull request and is removed when the fix ships, and the fix goes upstream
+  unless a pull request for it exists already.
+- The upstream fix is a branch from `upstream/master` (`upstream/main` for the frontend), pushed to the fork; the
+  fork's default branch stays as it is. It follows the rules that repo's review bot enforces: its AGENTS.md, the
+  guides its `.coderabbit.yaml` names for the touched files, and its pull request template. Its commits carry no AI
+  co-author trailer and do not mention AI. A first pull request from the fork runs no CI until a maintainer approves
+  it, and waiting runs fail after 30 days, so the pull request asks the maintainer of the touched code to approve
+  them. A security vulnerability goes the way the repo's security policy says, not into a public pull request.
 
 ## Licences
 
