@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-bcterminal"
-version = "0.0.0"
+version = "0.1.0"
 description = "A terminal in ComfyUI's bottom panel, next to Logs: VS Code-like tabs, one shell each, on Linux, macOS and Windows. Safe by default: loopback only unless opted in, and behind its own password."
 authors = [{ name = "0xBeycan" }]
 license = { text = "MIT" }
