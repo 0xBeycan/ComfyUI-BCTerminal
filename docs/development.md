@@ -27,7 +27,27 @@ uv tool run ty@1.2.0 check                                     # typecheck, agai
 TESTMON_DATAFILE=/cache/testmon/comfyui-bcterminal \
   python -m pytest tests --testmon -q -rs                      # the tests a change affects; a skip is a failure
 python -m pytest tests -q -rs                                  # every test, as CI runs them
+node --test "tests/web/*.test.mjs"                             # the frontend's logic (Node 22+, no package)
 ```
+
+The PTY tests start real shells: bash on Linux and macOS (`tests/test_lib_pty_unix.py`), cmd.exe and
+PowerShell on Windows (`tests/test_lib_pty_windows.py`, run by CI's Windows job). Each backend's file is left out
+of collection on the other platform rather than skipped, since a skip fails CI. The route tests
+(`tests/test_node_terminal.py`) serve the routes the way ComfyUI does, as registered and under `/api`, and use the
+server's own Python as an interactive shell, so they run the same on every platform.
+
+## Trying it in ComfyUI
+
+Not part of the gate. Link or clone the repo into `ComfyUI/custom_nodes/`, start ComfyUI on a loopback address
+(the default), open the bottom panel and its Terminal tab. With `BCTERMINAL_PASSWORD` unset, the password is in
+`ComfyUI/user/__bcterminal/password`.
+
+## Vendored xterm.js
+
+`vendor/` holds files from the npm tarballs `@xterm/xterm` 6.0.0 and `@xterm/addon-fit` 0.11.0, unchanged: the
+`.mjs` builds, `xterm.css` and the licences. To move to another version, download the tarballs from
+registry.npmjs.org, check each against the registry's `dist.integrity` (sha512), copy the same files, and update
+the SHA-256 list in `tests/test_package.py` and the versions in README.md.
 
 pytest's config is `[tool.pytest]` in `pyproject.toml`, so the repo root is its rootdir and pytest-testmon traces the
 pack's modules. The repo root is itself a package: `tests/conftest.py` collects it as a plain directory and binds it

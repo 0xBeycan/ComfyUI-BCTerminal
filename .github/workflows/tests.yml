@@ -1,6 +1,8 @@
 name: Tests
 
-# Every gate of CLAUDE.md's "Tests and gates", in full, on each pull request to main and on demand.
+# Every gate of CLAUDE.md's "Tests and gates", in full, on each pull request to main and on demand: lint and
+# typecheck once, the Python suite on Linux (the floor 3.10 and 3.14), macOS and Windows (3.14), the frontend's
+# tests on Node 22.
 on:
   pull_request:
     branches: [main]
@@ -10,30 +12,41 @@ permissions:
   contents: read
 
 jobs:
-  tests:
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      # uv, and the Python .python-version names (uv sync installs it)
       # setup-uv publishes no moving major tag after v7: pin a full tag.
       - uses: astral-sh/setup-uv@v10.4.2
-
       - name: Install (uv.lock as committed)
         id: install
         run: uv sync --locked
-
       # Each check runs even when an earlier one failed, so one run reports all of them.
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uvx ruff check .
-
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uvx ty@1.2.0 check
 
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: macos-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.14" }
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install (uv.lock as committed)
+        run: uv sync --locked
       - name: Tests (a skip is red)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: bash  # -eo pipefail: pytest's exit code survives the tee
         run: |
           uv run python -m pytest tests -q -rs 2>&1 | tee pytest.log
@@ -41,3 +54,13 @@ jobs:
             echo "::error::a skip means a dependency is not installed"
             exit 1
           fi
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Frontend tests
+        run: node --test "tests/web/*.test.mjs"

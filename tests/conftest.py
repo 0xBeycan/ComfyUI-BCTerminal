@@ -32,5 +32,10 @@ class _RepoRootAsDirectory:
             return pytest.Dir.from_parent(parent, path=path)
 
 
+# A backend's tests run only on its platform. They are left out of collection, not skipped: CI counts a skip as a
+# failure (a skip means a dependency is missing).
+collect_ignore = ["test_lib_pty_unix.py"] if sys.platform == "win32" else ["test_lib_pty_windows.py"]
+
+
 def pytest_configure(config):
     config.pluginmanager.register(_RepoRootAsDirectory())

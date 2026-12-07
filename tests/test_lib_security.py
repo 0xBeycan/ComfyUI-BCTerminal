@@ -1,0 +1,214 @@
+"""The security rules (libs/security.py) and the settings (libs/settings.py), one test per rule."""
+import asyncio
+import logging
+import os
+import stat
+import sys
+
+import pytest
+from bcterminal.libs import security, settings
+
+# --- Settings --------------------------------------------------------------------------------------------------
+
+def test_settings_defaults():
+    config = settings.load({})
+    assert config == settings.Settings(allow_remote=False, password=None, allowed_hosts=(), shell=None,
+                                       max_shells=10, replay_bytes=256 * 1024)
+
+
+def test_settings_read_every_variable():
+    config = settings.load({"BCTERMINAL_ALLOW_REMOTE": "1", "BCTERMINAL_PASSWORD": "correct horse battery",
+                            "BCTERMINAL_ALLOWED_HOSTS": " Box.Example.com, other ", "BCTERMINAL_SHELL": "/bin/zsh -l",
+                            "BCTERMINAL_MAX_SHELLS": "3", "BCTERMINAL_REPLAY_KIB": "64"})
+    assert config.allow_remote and config.password == "correct horse battery"
+    assert config.allowed_hosts == ("box.example.com", "other")
+    assert config.shell == ("/bin/zsh", "-l") and config.max_shells == 3 and config.replay_bytes == 64 * 1024
+
+
+@pytest.mark.parametrize("environ", [
+    {"BCTERMINAL_ALLOW_REMOTE": "yes"},
+    {"BCTERMINAL_PASSWORD": "short"},
+    {"BCTERMINAL_MAX_SHELLS": "0"},
+    {"BCTERMINAL_MAX_SHELLS": "many"},
+    {"BCTERMINAL_REPLAY_KIB": "-1"},
+    {"BCTERMINAL_SHELL": "''"},
+    {"BCTERMINAL_SHELL": "'/bin/sh"},
+])
+def test_settings_refuse_bad_values_by_name(environ):
+    with pytest.raises(settings.SettingsError, match=next(iter(environ))):
+        settings.load(environ)
+
+
+def test_shell_environment_drops_the_packs_settings():
+    env = settings.shell_environment({"PATH": "/bin", "BCTERMINAL_PASSWORD": "secret-secret-1", "bcterminal_x": "1"})
+    assert env == {"PATH": "/bin", "TERM": "xterm-256color", "COLORTERM": "truecolor"}
+
+
+# --- On only on loopback, unless opted in ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("listen", ["127.0.0.1", "::1", "localhost", "127.0.0.1,::1", "127.2.2.2"])
+def test_on_when_every_listen_address_is_loopback(listen):
+    assert security.off_reason(security.listen_addresses(listen), allow_remote=False) is None
+
+
+@pytest.mark.parametrize("listen", ["0.0.0.0", "0.0.0.0,::", "127.0.0.1,192.168.1.5", "example.com", ""])
+def test_off_otherwise_with_the_reason(listen):
+    reason = security.off_reason(security.listen_addresses(listen), allow_remote=False)
+    assert reason and "--listen" in reason
+
+
+def test_the_opt_in_turns_it_on():
+    assert security.off_reason(["0.0.0.0"], allow_remote=True) is None
+
+
+# --- The password ----------------------------------------------------------------------------------------------
+
+def test_generated_password_is_kept_private_and_reused(tmp_path, caplog, capsys):
+    folder = tmp_path / "__bcterminal"
+    with caplog.at_level(logging.DEBUG):
+        password, path = security.generated_password(str(folder))
+        again, _ = security.generated_password(str(folder))
+    assert again == password and len(password) >= 12
+    assert path == os.path.realpath(folder / "password")
+    if sys.platform != "win32":
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    captured = capsys.readouterr()
+    assert password not in caplog.text and password not in captured.out + captured.err
+
+
+if sys.platform != "win32":  # symlinks need admin rights on Windows; collected elsewhere, never skipped
+    def test_generated_password_refuses_a_link_out_of_its_folder(tmp_path):
+        folder = tmp_path / "__bcterminal"
+        folder.mkdir()
+        outside = tmp_path / "elsewhere"
+        outside.write_text("x" * 20)
+        (folder / "password").symlink_to(outside)
+        with pytest.raises(PermissionError):
+            security.generated_password(str(folder))
+
+
+def test_an_unusable_password_file_says_what_to_do(tmp_path):
+    folder = tmp_path / "__bcterminal"
+    folder.mkdir()
+    (folder / "password").write_text("\n")
+    with pytest.raises(ValueError, match="delete it"):
+        security.generated_password(str(folder))
+
+
+# --- Login -----------------------------------------------------------------------------------------------------
+
+class Clock:
+    def __init__(self):
+        self.slept = []
+
+    async def sleep(self, seconds):
+        self.slept.append(seconds)
+
+
+def test_login_issues_a_token_only_for_the_password():
+    async def main():
+        auth = security.Auth("the right password")
+        assert await auth.login("1.1.1.1", "the wrong password") is None
+        assert await auth.login("1.1.1.1", None) is None
+        assert await auth.login("1.1.1.1", ["the right password"]) is None
+        token = await auth.login("1.1.1.1", "the right password")
+        assert token and auth.valid(token)
+        assert not auth.valid(token + "x") and not auth.valid("") and not auth.valid(None)
+        auth.logout(token)
+        assert not auth.valid(token)
+
+    asyncio.run(main())
+
+
+def test_wrong_passwords_slow_down_per_client_and_in_total():
+    async def main():
+        clock = Clock()
+        auth = security.Auth("the right password", sleep=clock.sleep)
+        for _ in range(4):
+            await auth.login("1.1.1.1", "wrong")
+        assert clock.slept == [0.5, 1.0, 2.0]  # the first try waits nothing
+        assert auth.delay("2.2.2.2") == 4.0  # counted in total too: behind a proxy every client is one address
+        for _ in range(20):
+            await auth.login("1.1.1.1", "wrong")
+        assert auth.delay("1.1.1.1") == security.FAILURE_DELAY_CAP
+        assert await auth.login("1.1.1.1", "the right password")
+        assert auth.delay("1.1.1.1") == 0 and auth.delay("2.2.2.2") == 0  # a success resets it
+
+    asyncio.run(main())
+
+
+def test_logins_are_checked_one_at_a_time():
+    async def main():
+        running = []
+        peak = []
+
+        async def sleep(seconds):
+            running.append(1)
+            peak.append(len(running))
+            await asyncio.sleep(0.01)
+            running.pop()
+
+        auth = security.Auth("the right password", sleep=sleep)
+        await auth.login("1.1.1.1", "wrong")
+        await asyncio.gather(*(auth.login("1.1.1.1", "wrong") for _ in range(5)))
+        assert max(peak) == 1
+
+    asyncio.run(main())
+
+
+def test_tokens_are_bounded():
+    async def main():
+        auth = security.Auth("the right password")
+        first = await auth.login("a", "the right password")
+        for _ in range(security.TOKEN_LIMIT):
+            await auth.login("a", "the right password")
+        assert not auth.valid(first)
+
+    asyncio.run(main())
+
+
+# --- Host, Origin, Sec-Fetch-Site ------------------------------------------------------------------------------
+
+LOOPBACK = ("127.0.0.1",)
+
+
+def check(method="GET", websocket=False, addresses=LOOPBACK, allow_remote=False, allowed=(), **headers):
+    headers = {k.replace("_", "-"): v for k, v in headers.items()}
+    return security.check_headers(method, headers, addresses, allow_remote, allowed, websocket=websocket)
+
+
+def test_host_must_be_loopback_or_a_listen_address():
+    assert check(Host="127.0.0.1:8188") is None
+    assert check(Host="localhost:8188") is None
+    assert check(Host="[::1]:8188") is None
+    assert check(Host="evil.example:8188")  # DNS rebinding
+    assert check() == "the request has no Host header"
+    assert check(Host="10.0.0.5:8188", addresses=("10.0.0.5",), allow_remote=True) is None
+
+
+def test_allowed_hosts_count_only_under_the_opt_in():
+    assert check(Host="box.example.com", allowed=("box.example.com",))
+    assert check(Host="box.example.com", allow_remote=True, allowed=("box.example.com",)) is None
+    assert check(Host="0.0.0.0:8188", addresses=("0.0.0.0",), allow_remote=True)  # a wildcard is not a name
+
+
+def test_origin_must_match_the_host():
+    assert check(Host="127.0.0.1:8188", Origin="http://127.0.0.1:8188") is None
+    assert check(Host="box.example.com", Origin="https://box.example.com", allow_remote=True,
+                 allowed=("box.example.com",)) is None
+    assert check(Host="127.0.0.1:8188", Origin="http://127.0.0.1:9999")
+    assert check(Host="127.0.0.1:8188", Origin="http://evil.example")
+    assert check(Host="127.0.0.1:8188", Origin="null")
+
+
+def test_state_changes_and_the_upgrade_need_an_origin():
+    assert check("POST", Host="127.0.0.1:8188")
+    assert check("DELETE", Host="127.0.0.1:8188")
+    assert check(websocket=True, Host="127.0.0.1:8188")
+    assert check("POST", Host="127.0.0.1:8188", Origin="http://127.0.0.1:8188") is None
+
+
+def test_sec_fetch_site_must_be_same_origin():
+    assert check(Host="127.0.0.1:8188", Sec_Fetch_Site="same-origin") is None
+    assert check(Host="127.0.0.1:8188", Sec_Fetch_Site="same-site")
+    assert check(Host="127.0.0.1:8188", Sec_Fetch_Site="cross-site")

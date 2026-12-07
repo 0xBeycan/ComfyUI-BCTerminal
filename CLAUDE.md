@@ -68,7 +68,10 @@ run only when the owner asks.
   `nodes/` may import `server` and `aiohttp` at module level inside a guarded `try` (ComfyUI has loaded both).
   Importing the pack starts no shell.
 - `web/js/`: the frontend. ComfyUI imports every `.js` file under `web/` as an extension, so a vendored library
-  is never a `.js` file there.
+  is never a `.js` file there. `terminal.js` is the panel; `terminal_core.js` its DOM-free logic (tested under Node).
+- `vendor/`: xterm.js and its fit addon, unchanged from npm, outside `web/` and served only by the pack's own
+  route (`/bcterminal/vendor/{name}`, an allowlist with explicit MIME types: `.mjs` has no MIME type in
+  Python 3.10's `mimetypes` nor reliably on Windows). `tests/test_package.py` holds their SHA-256.
 - `tests/`: flat, each basename carrying its layer (`test_lib_*.py`, `test_node_*.py`); never a `tests/nodes/`,
   which pytest would make an importable top-level `nodes`, ComfyUI's own module name. Frontend tests are
   `tests/web/*.test.mjs`, run with `node --test` (Node 22+, no package).
@@ -171,11 +174,22 @@ the route paths are proposals until the owner confirms them in their step.
 
 0. **Skeleton** (done): this repo, the checks, CI, the publish workflow (manual only).
 
+Steps 1 to 8 were done together on the owner's go of 2026-12-07 ("do everything, I test locally at the end").
+The decisions they asked of the owner were taken with the recommended option and are recorded in each step;
+the owner can reverse any of them.
+
 1. **Unix spawn method, decided with evidence.** Candidates: (a) `pty.fork()` / `os.forkpty()`, as ptyprocess
    and Jupyter's terminado do, against the 3.14 warnings above; (b) `subprocess.Popen` (fork and exec in C) on
    the slave of `pty.openpty()` with `start_new_session=True`, through a small standard-library helper that takes
    the slave as its controlling terminal and execs the shell (node-pty's macOS shape); (c) `os.posix_spawn` with
    `setsid=True` and the same helper. Write the choice and its sources into this step.
+   **Done: (b).** `subprocess.Popen` forks and execs in C and warns about nothing; a helper on the server's own
+   Python (`-I -S`) resets every signal to its default (an ignored SIGINT survives exec: ComfyUI started with `&`
+   or nohup ignores it, which left Ctrl+C dead, found in the live run), takes the slave as controlling terminal
+   (`TIOCSCTTY`) and execs the shell. (a) warns since 3.12 with threads and is unsafe on macOS (Python docs);
+   (c) has no `cwd` before 3.13. Sources: Python 3.14 `os.forkpty` docs, node-pty `src/unix/pty.cc` and
+   `spawn-helper.cc`. macOS runs on a CI runner (`macos-latest`), no host exception; CI runs on the pull
+   request, no `push` trigger.
    Files: `libs/pty_unix.py` (spawn only), `tests/test_lib_pty_unix.py`.
    Verified by tests on Linux and macOS: the shell leads its own session and the PTY is its controlling terminal;
    `\x03` interrupts `sleep 100` and the shell lives on; `sleep 100 &`, `fg`, Ctrl+Z work; no DeprecationWarning
@@ -195,6 +209,8 @@ the route paths are proposals until the owner confirms them in their step.
    quota at its runner's rate (per minute: Linux $0.006, Windows $0.010, macOS $0.062;
    https://docs.github.com/en/billing/reference/actions-runner-pricing, 2026-12-05); where macOS runs is
    step 1's decision.
+   **Done.** Matrix: ubuntu 3.10 and 3.14, macOS 3.14, Windows 3.14 (the repo is private: macOS minutes count
+   10x; drop the macOS row to save them).
    Files: `libs/pty_unix.py`, `tests/test_lib_pty_unix.py`, `tests/test_layers.py`, `.github/workflows/tests.yml`.
    Verified by: an echo round trip; `stty size` reports a resize; after close no process of the group is left
    (`os.killpg(pgid, 0)` raises `ProcessLookupError`) and no zombie. Linux in the development container;
@@ -203,7 +219,8 @@ the route paths are proposals until the owner confirms them in their step.
 3. **Windows PTY backend** through pywinpty (ConPTY, Windows 10 1809+): reads on a thread, handed to the loop with
    `call_soon_threadsafe`; resize; output drained before close; the process tree ended. Shell:
    `BCTERMINAL_SHELL`, else PowerShell (`pwsh` when on PATH, else `powershell.exe`), as VS Code. pywinpty becomes
-   the one runtime dependency, Windows only: `pywinpty; sys_platform == "win32"` in `pyproject.toml` and
+   the one runtime dependency, Windows only (**done**; pywinpty's low-level `PTY` is used, not `PtyProcess`,
+   which relays output through a TCP socket on 127.0.0.1): `pywinpty; sys_platform == "win32"` in `pyproject.toml` and
    `requirements.txt`. CI matrix gains windows.
    Files: `libs/pty_windows.py`, `tests/test_lib_pty_windows.py`, `pyproject.toml`, `requirements.txt`,
    `uv.lock`, the workflow.
@@ -211,7 +228,7 @@ the route paths are proposals until the owner confirms them in their step.
    push); the Windows minutes are part of step 2's spending decision. The Mac cannot run
    them: say so in the report.
 
-4. **Shell sessions.** A registry of shells: a random id each; create (with a cap, e.g. 10), list, delete (ends
+4. **Shell sessions** (done). A registry of shells: a random id each; create (with a cap, e.g. 10), list, delete (ends
    the shell). A shell outlives its WebSocket; one WebSocket is attached at a time and only it gets the output,
    never a broadcast; a new attach closes the old one. A bounded buffer of recent output (e.g. 256 KiB) is
    replayed on attach (reconnect). Reading pauses while the socket's send buffer is full. Everything is ended on
@@ -220,12 +237,12 @@ the route paths are proposals until the owner confirms them in their step.
    Verified by unit tests on a fake PTY: two sockets never both receive; replay keeps order and bound; the cap
    holds; delete and shutdown leave no shell.
 
-5. **Security rules**, each with its own test.
+5. **Security rules** (done), each with its own test.
    - Off unless every `--listen` address is loopback, or the opt-in `BCTERMINAL_ALLOW_REMOTE=1` is set. Off: the
      status route says why and every other route answers 403.
    - Its own password: `BCTERMINAL_PASSWORD` (12 characters or more), or generated at first start. The brief
      says "printed only to the server log", but ComfyUI serves its log at `/internal/logs` (Facts), so the
-     password would be served by an HTTP route. The owner decides here; recommendation: keep the generated
+     password would be served by an HTTP route. The owner decides here (**decided: the recommendation**); recommendation: keep the generated
      password in a file only the process owner can read (0600) under
      `folder_paths.get_system_user_directory("bcterminal")`, which no HTTP route serves, and log only that file's
      path.
@@ -247,7 +264,8 @@ the route paths are proposals until the owner confirms them in their step.
    Verified by: a test per rule, among them: the password appears in no response and not in
    `app.logger.get_logs()`; a request body with a `command` or `shell` field changes nothing.
 
-6. **Routes and lifecycle.** `nodes/terminal.py` registers on `PromptServer.instance.routes`, called from the
+6. **Routes and lifecycle** (done; also `POST /bcterminal/logout` and `GET /bcterminal/vendor/{name}`; the real
+   `PromptServer` test was not added, the pack was run on ComfyUI v0.47.0 by hand instead). `nodes/terminal.py` registers on `PromptServer.instance.routes`, called from the
    root `__init__`: `GET /bcterminal/status`, `POST /bcterminal/login`, `GET` and `POST /bcterminal/shells`,
    `DELETE /bcterminal/shells/{id}`, `GET /bcterminal/shells/{id}/ws`; ComfyUI also serves each under `/api`
    (Facts), the form the frontend calls through `api.apiURL`/`api.fetchApi`. On the socket, binary frames carry PTY
@@ -263,7 +281,7 @@ the route paths are proposals until the owner confirms them in their step.
    leaves out. If the owner wants one (decided here), it is its own CI job with a pinned ComfyUI checkout
    (`COMFYUI_REF`) and CPU torch, as the other packs do, outside the local gate.
 
-7. **Frontend.** `web/js/terminal.js` registers the `bottomPanelTabs` tab "Terminal". Inside: a VS Code-like
+7. **Frontend** (done; checked in Chromium on ComfyUI v0.47.0: login, Ctrl+C, tabs, reload and replay, exit). `web/js/terminal.js` registers the `bottomPanelTabs` tab "Terminal". Inside: a VS Code-like
    strip (a tab per shell, `+`, `x`; a tab closes when its shell exits), xterm.js with the fit addon (a
    ResizeObserver sends each new size), reconnect with backoff and replay, the password form (once), and the
    reason when the pack is off.
@@ -280,7 +298,7 @@ the route paths are proposals until the owner confirms them in their step.
    Verified by `node --test` under stand-ins for ComfyUI's app, as ComfyUI-BCNodes' `tests/web/` does: key
    routing on macOS and elsewhere, tab state, reconnect and replay. A look in a browser only when the owner asks.
 
-8. **README**: what it does, install (ComfyUI-Manager, the registry, git), settings (the environment variables),
+8. **README** (done): what it does, install (ComfyUI-Manager, the registry, git), settings (the environment variables),
    a SECURITY section (the model of step 5, what it protects and what it does not), the Licence section with
    xterm.js (MIT), links to the owner's other packs (https://github.com/0xBeycan/ComfyUI-BCNodes,
    https://github.com/0xBeycan/ComfyUI-BCVideoNodes). `docs/development.md` follows the final checks.

@@ -7,8 +7,11 @@ license = { text = "MIT" }
 readme = "README.md"
 # The floor of the Python ComfyUI runs on (ComfyUI's own requires-python); development uses 3.14.
 requires-python = ">=3.10"
-# The packages the pack uses that ComfyUI does not ship (the same as requirements.txt). None yet.
-dependencies = []
+# The packages the pack uses that ComfyUI does not ship (the same as requirements.txt): pywinpty, for ConPTY on
+# Windows only.
+dependencies = [
+    "pywinpty>=3.1.2 ; sys_platform == 'win32'",
+]
 
 [project.urls]
 Homepage = "https://github.com/0xBeycan/ComfyUI-BCTerminal"
@@ -18,6 +21,8 @@ Repository = "https://github.com/0xBeycan/ComfyUI-BCTerminal"
 [dependency-groups]
 # the tests (uv sync installs this group by default)
 dev = [
+    # the route tests; ComfyUI 0.47.0's own floor (its requirements.txt)
+    "aiohttp>=3.11.8",
     "pytest",
     "pytest-testmon>=2.2.0",
 ]
@@ -28,6 +33,15 @@ include = ["tests"]
 
 [tool.ty.overrides.analysis]
 allowed-unresolved-imports = ["bcterminal.**"]
+
+# ComfyUI's own modules, there only inside ComfyUI; pywinpty, installed on Windows only. The pack's imports of
+# its own top-level packages (`..libs`) go above the repo root, which ty does not see as a package: ComfyUI
+# imports the repo folder itself as one (tests/conftest.py binds it the same way).
+[[tool.ty.overrides]]
+include = ["__init__.py", "nodes/**", "libs/**"]
+
+[tool.ty.overrides.analysis]
+allowed-unresolved-imports = ["server", "folder_paths", "comfy.**", "winpty"]
 
 [tool.ruff.lint.per-file-ignores]
 # ComfyUI loads the repo folder (ComfyUI-BCTerminal, not a Python identifier) as the package, so every package
