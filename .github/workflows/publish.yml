@@ -7,7 +7,7 @@ on:
     types: [published]
 
 permissions:
-  contents: read  # checkout of a private repo: naming one scope sets every other to none
+  contents: read  # checkout: naming one scope sets every other to none
   issues: write
 
 jobs:
