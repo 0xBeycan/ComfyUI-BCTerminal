@@ -240,7 +240,7 @@ def test_behind_a_host_rewriting_proxy_the_public_name_is_allowed(tmp_path):
         status, body, _ = await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **RUNPOD)
         assert status == 201
         ws = await client.ws(f"/bcterminal/shells/{body['id']}/ws", **RUNPOD)
-        await ws.send_bytes(b"print(6 * 7)\n")
+        await ws.send_bytes(b"print(6 * 7)\r")
         await read_until(ws, "42")
         await ws.close()
 
