@@ -104,7 +104,8 @@ class Terminal:
         if self.mode == LOCAL:
             return security.local_problem(request.remote, request.headers)
         if self.mode == PROXY:
-            return security.proxy_problem(request.remote)
+            return security.proxy_problem(request.remote, request.headers, self.addresses, self.allowed_hosts,
+                                          self.runpod_pod)
         return None
 
     def logged_in(self, request) -> bool:

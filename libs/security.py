@@ -209,24 +209,39 @@ FORWARDING_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-For
                       "CF-Connecting-IP", "True-Client-IP", "X-Original-Forwarded-For")
 
 
+def _forwarded(headers: Mapping[str, str]) -> bool:
+    """The request carries a header that a reverse proxy or tunnel adds."""
+    return any(header in headers for header in FORWARDING_HEADERS)
+
+
 def local_problem(remote: str | None, headers: Mapping[str, str]) -> str | None:
     """Why a request without a password is refused, or None: it must come from this machine (a loopback peer)
     and not through a proxy or tunnel that forwards other machines' requests."""
-    proxied = [h for h in FORWARDING_HEADERS if h in headers]
-    if proxied or not remote or not is_loopback(remote):
+    if _forwarded(headers) or not remote or not is_loopback(remote):
         return ("the terminal is reached from another machine or through a proxy, and without "
                 "BCTERMINAL_ALLOW_REMOTE=1 it opens only for this machine's own browser (see the README's Security "
                 "section)")
     return None
 
 
-def proxy_problem(remote: str | None) -> str | None:
-    """Why a request is refused under BCTERMINAL_PROXY_AUTH=1, or None: it must come from the proxy, which runs on
-    this machine (a loopback peer). A request that reaches ComfyUI around the proxy never had the proxy's login."""
+def proxy_problem(remote: str | None, headers: Mapping[str, str], addresses: Iterable[str],
+                  allowed_hosts: Iterable[str], runpod_pod: str | None = None) -> str | None:
+    """Why a request is refused under BCTERMINAL_PROXY_AUTH=1, or None. It must come from the proxy, which runs on
+    this machine (a loopback peer): a request that reaches ComfyUI around the proxy never had the proxy's login.
+    And a request for a Host the terminal does not know (_known_host) must carry the proxy's mark, a forwarding
+    header: every login proxy adds one (X-Forwarded-For and the like), while a web page that points its own name at
+    this machine (DNS rebinding) reaches ComfyUI from this machine's browser without one, and its WebSocket cannot
+    add a header, so it never reaches a shell. A Host the terminal knows needs no mark: a bare nginx proxy_pass
+    rewrites it to 127.0.0.1 and adds none."""
     if not remote or not is_loopback(remote):
         return ("with BCTERMINAL_PROXY_AUTH=1 the terminal answers only its login proxy on this machine, and this "
                 "request came from another one: have ComfyUI listen on 127.0.0.1 behind the proxy, or use "
                 "BCTERMINAL_ALLOW_REMOTE=1 and its password instead")
+    name = _hostname(headers.get("Host", ""))
+    if not _known_host(name, addresses, allowed_hosts, runpod_pod) and not _forwarded(headers):
+        return (f"with BCTERMINAL_PROXY_AUTH=1 a request for {name} must come through the login proxy, and this one "
+                f"carries no X-Forwarded-For: open the terminal through the proxy, have the proxy send "
+                f"X-Forwarded-For, or add {name} to BCTERMINAL_ALLOWED_HOSTS")
     return None
 
 
@@ -246,6 +261,15 @@ def _runpod_page(name: str, pod: str | None) -> bool:
     return pod is not None and re.fullmatch(rf"{re.escape(pod)}-[0-9]{{1,5}}\.proxy\.runpod\.net", name) is not None
 
 
+def _known_host(name: str, addresses: Iterable[str], allowed_hosts: Iterable[str] = (),
+                runpod_pod: str | None = None) -> bool:
+    """name (a Host's, without its port) is one the terminal's page is opened at: a loopback name or address, one
+    of ComfyUI's listen addresses (a wildcard is not a name), a name in BCTERMINAL_ALLOWED_HOSTS, or one of this
+    RunPod pod's proxy names. A page on another name pointing at this machine (DNS rebinding) is not."""
+    listen = {a for a in addresses if a not in ("0.0.0.0", "::")}
+    return is_loopback(name) or name in listen or name in set(allowed_hosts) or _runpod_page(name, runpod_pod)
+
+
 def check_headers(method: str, headers: Mapping[str, str], addresses: Iterable[str], opt_in: bool,
                   allowed_hosts: Iterable[str], websocket: bool = False, runpod_pod: str | None = None) -> str | None:
     """Why a request is refused, or None. ComfyUI's own origin check is not relied on: it acts only on a loopback
@@ -253,22 +277,20 @@ def check_headers(method: str, headers: Mapping[str, str], addresses: Iterable[s
       - Local use (no opt-in, no password): the Host is a loopback name or address or one of ComfyUI's listen
         addresses, so a page on another name pointing at this machine (DNS rebinding) is refused; an Origin,
         when sent, names the same host and port as the Host.
-      - Under an opt-in the login (the password, or the proxy's) stops DNS rebinding: a page on another name has
-        no login there. The Host is not limited, since a proxy may rewrite it (RunPod's hands ComfyUI an
-        internal one); an Origin, when sent, names the same host and port as the Host, a name in
-        BCTERMINAL_ALLOWED_HOSTS (the public name of a proxy that rewrites the Host), or, in a RunPod pod, one of
-        that pod's own proxy names.
+      - Under an opt-in the Host is not limited here, since a proxy may rewrite it (RunPod's hands ComfyUI an
+        internal one): under BCTERMINAL_ALLOW_REMOTE=1 the login stops DNS rebinding (a page on another name has
+        no login there), under BCTERMINAL_PROXY_AUTH=1 the proxy's mark does (proxy_problem). An Origin, when
+        sent, names the same host and port as the Host, a name in BCTERMINAL_ALLOWED_HOSTS (the public name of a
+        proxy that rewrites the Host), or, in a RunPod pod, one of that pod's own proxy names.
       - A WebSocket upgrade, a POST or a DELETE without an Origin is refused: browsers always send it there.
       - Sec-Fetch-Site, when sent, is same-origin."""
     host = headers.get("Host", "").strip().lower()
     name = _hostname(host)
     if not name:
         return "the request has no Host header"
-    if not opt_in:
-        allowed = {a for a in addresses if a not in ("0.0.0.0", "::")}
-        if not (is_loopback(name) or name in allowed):
-            return (f"the host {name} is not one the terminal answers on without a password: open ComfyUI at a "
-                    "loopback address (see the README's Security section for remote use)")
+    if not opt_in and not _known_host(name, addresses):
+        return (f"the host {name} is not one the terminal answers on without a password: open ComfyUI at a "
+                "loopback address (see the README's Security section for remote use)")
     origin = headers.get("Origin")
     if origin is None:
         if websocket or method.upper() not in ("GET", "HEAD"):

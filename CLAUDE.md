@@ -149,15 +149,20 @@ The pack's main selling point; `README.md`'s Security section is its user-facing
   12+ characters, or generated into `user/__bcterminal/password`, 0600, only its path logged), entered once per
   browser; logins last `BCTERMINAL_LOGIN_DAYS` across restarts, kept as hashes bound to the password in
   `user/__bcterminal/logins.json`. `BCTERMINAL_PROXY_AUTH=1`: no password, a login proxy on the same machine is
-  the door, only a loopback peer is answered. Off: the status route says why, every other route answers 403.
+  the door, only a loopback peer is answered, and a request for a Host it does not know carries the proxy's
+  forwarding header. Off: the status route says why, every other route answers 403.
 - Every rule is enforced inside the handlers through one shared check, never by a middleware keyed on a path
   prefix, which would miss the `/api` copy of each route.
 - Origin and Sec-Fetch-Site in every mode: an Origin is required on POST, DELETE and the WebSocket upgrade and
   must equal the Host (under an opt-in, or name a page in `BCTERMINAL_ALLOWED_HOSTS`, or, with `RUNPOD_POD_ID`
   set, that pod's own proxy names, since RunPod's proxy rewrites the Host); `Sec-Fetch-Site`, when sent, is
   `same-origin`. Chromium sends no `Sec-Fetch-Site` on a WebSocket handshake, so the Origin is the upgrade's only
-  same-site signal. The Host allowlist (loopback or a listen address) holds in local use; under an opt-in the
-  login stops DNS rebinding. ComfyUI's own origin check is never relied on.
+  same-site signal. The Host allowlist (loopback or a listen address) holds in local use. Under
+  `BCTERMINAL_ALLOW_REMOTE=1` the login stops DNS rebinding. Under `BCTERMINAL_PROXY_AUTH=1` the proxy's mark
+  does: a request whose Host is not loopback, a listen address, a `BCTERMINAL_ALLOWED_HOSTS` name or the pod's
+  RunPod name must carry a forwarding header, which every login proxy adds and a page's WebSocket cannot (a
+  rebinding page's fetch can add one, so it may start or end shells, never use one); no Host setting is needed,
+  so RunPod's internal Host and vast.ai's IP work as they are. ComfyUI's own origin check is never relied on.
 - The password and tokens compare in constant time; wrong passwords double the delay up to 30 s, per client and
   in total, one at a time. The cookie is HttpOnly, SameSite=Strict, Path `/`, Secure over HTTPS.
 - No command is taken from a request: requests carry shell ids, keystrokes for an attached shell, and sizes.

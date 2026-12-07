@@ -74,11 +74,32 @@ def test_proxy_auth_alone_is_an_opt_in():
     assert config.proxy_auth and not config.allow_remote
 
 
+def proxy(remote="127.0.0.1", addresses=("127.0.0.1",), allowed=(), runpod_pod=None, **headers):
+    headers = {k.replace("_", "-"): v for k, v in headers.items()}
+    return security.proxy_problem(remote, headers, addresses, allowed, runpod_pod)
+
+
 def test_proxy_mode_answers_only_a_proxy_on_this_machine():
-    assert security.proxy_problem("127.0.0.1") is None
-    assert security.proxy_problem("::1") is None
-    assert "BCTERMINAL_PROXY_AUTH" in security.proxy_problem("203.0.113.9")
-    assert security.proxy_problem(None)
+    assert proxy(Host="127.0.0.1:8188") is None
+    assert proxy("::1", Host="127.0.0.1:8188") is None
+    assert "BCTERMINAL_PROXY_AUTH" in proxy("203.0.113.9", Host="127.0.0.1:8188", X_Forwarded_For="203.0.113.9")
+    assert proxy(None, Host="127.0.0.1:8188")
+
+
+def test_proxy_mode_refuses_a_page_that_points_its_own_name_here():
+    # DNS rebinding: this machine's browser reaches ComfyUI straight, around the proxy, for the page's own name,
+    # with no forwarding header (and a WebSocket cannot add one).
+    refused = proxy(Host="evil.example:8188")
+    assert refused and "X-Forwarded-For" in refused and "evil.example" in refused
+    # Through the proxy: it adds its mark, whatever Host it keeps or makes (Caddy keeps it, RunPod's is internal).
+    assert proxy(Host="evil.example:8188", X_Forwarded_For="203.0.113.9") is None
+    assert proxy(Host="100.64.0.7:60123", Forwarded="for=203.0.113.9") is None
+    # A Host the terminal knows needs no mark: a bare nginx proxy_pass rewrites it to 127.0.0.1 and adds none.
+    assert proxy(Host="127.0.0.1:8188") is None
+    assert proxy(Host="localhost:8188") is None
+    assert proxy(Host="comfy.example.com", allowed=("comfy.example.com",)) is None
+    assert proxy(Host="pod1-8188.proxy.runpod.net", runpod_pod="pod1") is None
+    assert proxy(Host="0.0.0.0:8188", addresses=("0.0.0.0",))  # a wildcard is not a name
 
 
 # --- The password ----------------------------------------------------------------------------------------------
@@ -271,9 +292,10 @@ def test_host_must_be_loopback_or_a_listen_address():
     assert check(Host="0.0.0.0:8188", addresses=("0.0.0.0",))  # a wildcard is not a name
 
 
-def test_under_an_opt_in_the_login_not_the_host_stops_rebinding():
-    # A proxy may rewrite the Host (RunPod's hands ComfyUI an internal one), and a page on another name has no
-    # login there: the Host is not limited, the Origin still is.
+def test_under_an_opt_in_the_host_is_left_to_the_login_or_the_proxy_mark():
+    # A proxy may rewrite the Host (RunPod's hands ComfyUI an internal one). DNS rebinding is stopped by the
+    # password's login (a page on another name has none there) or by the proxy's mark (proxy_problem): the Host
+    # is not limited here, the Origin still is.
     assert check(Host="box.example.com", opt_in=True) is None
     assert check("POST", Host="box.example.com", Origin="https://box.example.com", opt_in=True) is None
     assert check("POST", Host="box.example.com", Origin="https://evil.example", opt_in=True)

@@ -34,8 +34,9 @@ Then open the bottom panel (the terminal icon in the sidebar, or the Logs toggle
   template), or, left unset, one the pack generates at first start into `ComfyUI/user/__bcterminal/password`
   (readable only by ComfyUI's user; ComfyUI's log shows the file's path, never the password).
 - **Behind a login proxy on the same machine** (Caddy or nginx with a login, an OAuth proxy, with ComfyUI on
-  `127.0.0.1` behind it): `BCTERMINAL_PROXY_AUTH=1`, and nothing else. No second password: the proxy's login is
-  the door, and the terminal answers only requests that come through it.
+  `127.0.0.1` behind it; a pod image that puts its own login in front of ComfyUI): `BCTERMINAL_PROXY_AUTH=1`,
+  and nothing else. No second password: the proxy's login is the door, and the terminal answers only requests
+  that come through it.
 - **RunPod**: its proxy hands ComfyUI an internal `Host`, so the terminal also accepts the pod's own proxy names
   (`https://<RUNPOD_POD_ID>-<port>.proxy.runpod.net`) by itself. Another proxy that rewrites the `Host` needs
   the page's public name in `BCTERMINAL_ALLOWED_HOSTS`; the panel's error names it.
@@ -86,14 +87,18 @@ The pack's job is to make sure that is only you.
   counted per client address and in total, and attempts are checked one at a time. A success resets it.
 - **Or a login proxy.** Under `BCTERMINAL_PROXY_AUTH=1` the proxy's login replaces the password, and the
   terminal answers only requests from a loopback address, that is, through the proxy on this machine: a
-  request that reaches ComfyUI around the proxy is refused.
+  request that reaches ComfyUI around the proxy is refused. A request for any name other than a loopback one
+  (or a listen address, a name in `BCTERMINAL_ALLOWED_HOSTS`, the RunPod pod's own) must also carry the
+  `X-Forwarded-For` (or `Forwarded`, ...) header the proxy adds, which a web page's WebSocket cannot send.
 - **Host and Origin checks on every request and on the WebSocket**, in every mode. An `Origin`, always required
   on POST, DELETE and the WebSocket upgrade, must match the `Host` (under an opt-in, or name a page in
   `BCTERMINAL_ALLOWED_HOSTS` or the RunPod pod's own proxy); `Sec-Fetch-Site`, when the browser sends it, must
   be `same-origin`. A web page on another site cannot use your terminal. In local use the `Host` must also be a
-  loopback name or address or one of ComfyUI's listen addresses, which stops DNS rebinding; under an opt-in
-  the login does that (a page on another name has no login there), so a proxy may rewrite the `Host`. This does not rely on ComfyUI's own origin check (which acts
-  only on loopback hosts, and which `--enable-cors-header` turns off).
+  loopback name or address or one of ComfyUI's listen addresses, which stops DNS rebinding (a page on another
+  site pointing its own name at your machine); with `BCTERMINAL_ALLOW_REMOTE=1` the login does that (a page on
+  another name has no login there), with `BCTERMINAL_PROXY_AUTH=1` the proxy's header does, so a proxy may
+  rewrite the `Host`. This does not rely on ComfyUI's own origin check (which acts only on loopback hosts, and
+  which `--enable-cors-header` turns off).
 - **No command comes from a request.** Requests carry shell ids, keystrokes for a shell you are attached to, and
   terminal sizes. The shell and its arguments come only from the server's settings; a saved workflow or a
   frontend setting cannot choose them.
@@ -114,6 +119,9 @@ The pack's job is to make sure that is only you.
 - A reverse proxy on the same machine that forwards other machines' requests to a loopback ComfyUI **without**
   any forwarding header and with the Host rewritten to `127.0.0.1` (a bare nginx `proxy_pass`) looks like local
   use. Put such a proxy behind its own login, or have it send `X-Forwarded-For` (most do).
+- With `BCTERMINAL_PROXY_AUTH=1`, a web page that points its own name at your machine (DNS rebinding; Chrome
+  and Edge block it) can start or end shells, since a page may add `X-Forwarded-For` to its own requests, but
+  never see or type into one: the WebSocket cannot carry that header.
 - It does not sandbox the shell: it is a full shell as ComfyUI's user. Other ComfyUI custom nodes run in the same
   process and are trusted the same way ComfyUI trusts them.
 - Over plain HTTP (not loopback) the password and the cookie cross the network unencrypted.

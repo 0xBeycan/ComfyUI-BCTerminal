@@ -235,6 +235,26 @@ def test_behind_a_login_proxy_one_setting_no_password(tmp_path):
     serve(make_state(tmp_path, listen="0.0.0.0", remote=False, BCTERMINAL_PROXY_AUTH="1"), test)
 
 
+def test_behind_a_login_proxy_a_page_that_points_its_own_name_here_gets_no_shell(tmp_path):
+    # DNS rebinding around the proxy: this machine's browser, the page's own name as Host and Origin, no
+    # forwarding header.
+    rebound = {"Host": "evil.example:8188", "Origin": "http://evil.example:8188"}
+
+    async def test(client):
+        _, body, _ = await client.call("GET", "/bcterminal/status", **rebound)
+        assert body["enabled"] is False and "X-Forwarded-For" in body["reason"]
+        assert (await client.call("GET", "/bcterminal/shells", **rebound))[0] == 403
+        assert (await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **rebound))[0] == 403
+        # A shell the user started through the proxy: the page cannot attach to it.
+        status, created, _ = await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80})
+        assert status == 201
+        with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+            await client.ws(f"/bcterminal/shells/{created['id']}/ws", **rebound)
+        assert refused.value.status == 403
+
+    serve(make_state(tmp_path, remote=False, BCTERMINAL_PROXY_AUTH="1"), test)
+
+
 def test_behind_a_host_rewriting_proxy_the_public_name_is_allowed(tmp_path):
     async def test(client):
         status, body, _ = await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **RUNPOD)
