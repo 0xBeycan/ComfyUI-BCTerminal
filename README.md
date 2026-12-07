@@ -13,9 +13,13 @@ The pack adds no nodes.
 
 - **ComfyUI-Manager**: search for *ComfyUI-BCTerminal* and install, then restart ComfyUI.
 - **Comfy Registry**: `comfy node install comfyui-bcterminal`.
-- **git**: in `ComfyUI/custom_nodes/`, `git clone https://github.com/0xBeycan/ComfyUI-BCTerminal`, then restart
-  ComfyUI. On Windows also install its one dependency into ComfyUI's Python: `python -m pip install -r
-  ComfyUI-BCTerminal/requirements.txt` (pywinpty; Linux and macOS need nothing).
+- **git**: in `ComfyUI/custom_nodes/`, `git clone https://github.com/0xBeycan/ComfyUI-BCTerminal`, then install its
+  requirements into the Python ComfyUI runs on and restart ComfyUI:
+  `uv pip install --python /path/to/comfyui/python -r ComfyUI-BCTerminal/requirements.txt`
+  (`--python`: ComfyUI's venv `python`, or the portable build's `python_embeded/python.exe`; left out
+  with ComfyUI's venv active).
+
+Needs ComfyUI 0.47.0 or later on Python 3.10 or later.
 
 Then open the bottom panel (the terminal icon in the sidebar, or the Logs toggle) and pick the **Terminal** tab.
 
