@@ -39,8 +39,12 @@ server's own Python as an interactive shell, so they run the same on every platf
 ## Trying it in ComfyUI
 
 Not part of the gate. Link or clone the repo into `ComfyUI/custom_nodes/`, start ComfyUI on a loopback address
-(the default), open the bottom panel and its Terminal tab. With `BCTERMINAL_PASSWORD` unset, the password is in
-`ComfyUI/user/__bcterminal/password`.
+(the default), open the bottom panel and its Terminal tab: no password. With `BCTERMINAL_ALLOW_REMOTE=1` and
+`BCTERMINAL_PASSWORD` unset, the password is in `ComfyUI/user/__bcterminal/password`. To try the proxy mode, run
+ComfyUI on another loopback port with `BCTERMINAL_PROXY_AUTH=1` behind any reverse proxy on the same machine; a
+proxy that rewrites the Host needs the page's name in `BCTERMINAL_ALLOWED_HOSTS`. In a sandbox whose browser
+goes through an HTTP proxy, open the page as `localhost`: Chromium sends a WebSocket to any other name through
+that proxy.
 
 ## Vendored xterm.js
 

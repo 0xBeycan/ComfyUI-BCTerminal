@@ -217,16 +217,61 @@ def test_local_use_keeps_the_host_and_origin_checks(tmp_path):
     serve(make_state(tmp_path, remote=False), test)
 
 
-def test_behind_an_authenticating_proxy_no_password(tmp_path):
+# RunPod's proxy hands the container an internal Host while the browser's Origin is the pod's public name.
+RUNPOD = {"Host": "100.64.0.7:60123", "Origin": "https://pod1-8188.proxy.runpod.net", "X-Forwarded-For": "203.0.113.9"}
+
+
+def test_behind_a_login_proxy_one_setting_no_password(tmp_path):
     async def test(client):
         headers = {"Host": "box.example.com", "Origin": "https://box.example.com", "X-Forwarded-For": "203.0.113.9"}
         _, body, _ = await client.call("GET", "/bcterminal/status", **headers)
         assert body == {"enabled": True, "reason": None, "authenticated": True}
         assert (await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **headers))[0] == 201
-        assert (await client.call("GET", "/bcterminal/shells", Host="evil.example"))[0] == 403
+        assert (await client.call("POST", "/bcterminal/shells", {}, Host="box.example.com",
+                                  Origin="https://evil.example"))[0] == 403
+        assert (await client.call("POST", "/bcterminal/login", {"password": "x" * 12}, **headers))[0] == 400
 
-    serve(make_state(tmp_path, BCTERMINAL_PASSWORD="", BCTERMINAL_PROXY_AUTH="1",
-                     BCTERMINAL_ALLOWED_HOSTS="box.example.com"), test)
+    # BCTERMINAL_PROXY_AUTH=1 alone, ComfyUI listening anywhere: the proxy is the door.
+    serve(make_state(tmp_path, listen="0.0.0.0", remote=False, BCTERMINAL_PROXY_AUTH="1"), test)
+
+
+def test_behind_a_host_rewriting_proxy_the_public_name_is_allowed(tmp_path):
+    async def test(client):
+        status, body, _ = await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **RUNPOD)
+        assert status == 201
+        ws = await client.ws(f"/bcterminal/shells/{body['id']}/ws", **RUNPOD)
+        await ws.send_bytes(b"print(6 * 7)\n")
+        await read_until(ws, "42")
+        await ws.close()
+
+    serve(make_state(tmp_path, remote=False, BCTERMINAL_PROXY_AUTH="1",
+                     BCTERMINAL_ALLOWED_HOSTS="pod1-8188.proxy.runpod.net"), test)
+
+
+def test_behind_a_host_rewriting_proxy_without_the_name_the_refusal_says_what_to_set(tmp_path):
+    async def test(client):
+        status, body, _ = await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **RUNPOD)
+        assert status == 403 and "BCTERMINAL_ALLOWED_HOSTS" in body["error"]
+
+    serve(make_state(tmp_path, remote=False, BCTERMINAL_PROXY_AUTH="1"), test)
+
+
+def test_in_a_runpod_pod_the_proxy_setting_alone_is_enough(tmp_path):
+    async def test(client):
+        status, body, _ = await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **RUNPOD)
+        assert status == 201
+        ws = await client.ws(f"/bcterminal/shells/{body['id']}/ws", **RUNPOD)
+        await ws.close()
+
+    serve(make_state(tmp_path, remote=False, BCTERMINAL_PROXY_AUTH="1", RUNPOD_POD_ID="pod1"), test)
+
+
+def test_the_password_mode_works_behind_a_host_rewriting_proxy(tmp_path):
+    async def test(client):
+        assert (await client.call("POST", "/bcterminal/login", {"password": PASSWORD}, **RUNPOD))[0] == 200
+        assert (await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **RUNPOD))[0] == 201
+
+    serve(make_state(tmp_path, BCTERMINAL_ALLOWED_HOSTS="pod1-8188.proxy.runpod.net"), test)
 
 
 def test_generated_password_is_in_no_response_and_no_log(tmp_path, caplog, capsys):
@@ -252,9 +297,12 @@ def test_generated_password_is_in_no_response_and_no_log(tmp_path, caplog, capsy
 def test_host_origin_and_fetch_site_are_checked_on_every_route(tmp_path, prefix):
     async def test(client):
         await client.login(prefix)
-        evil = {"Host": "evil.example"}
-        assert (await client.call("GET", f"{prefix}/bcterminal/status", **evil))[0] == 403
-        assert (await client.call("GET", f"{prefix}/bcterminal/shells", **evil))[0] == 403
+        # DNS rebinding: a page on another name reaching this server has no login cookie there.
+        async with aiohttp.ClientSession() as stranger:
+            rebound = {"Host": "evil.example", "Origin": "http://evil.example"}
+            async with stranger.post(client.server.make_url(f"{prefix}/bcterminal/shells"), json={},
+                                     headers=rebound) as response:
+                assert response.status == 401
         assert (await client.call("POST", f"{prefix}/bcterminal/shells", {}, Origin="http://evil.example"))[0] == 403
         assert (await client.call("POST", f"{prefix}/bcterminal/shells", {}, origin=False))[0] == 403
         assert (await client.call("POST", f"{prefix}/bcterminal/login", {"password": PASSWORD}, origin=False))[0] == 403

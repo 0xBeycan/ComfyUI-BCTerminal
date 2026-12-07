@@ -29,8 +29,12 @@ Then open the bottom panel (the terminal icon in the sidebar, or the Logs toggle
   manager can fill it in. The password is `BCTERMINAL_PASSWORD` (12 characters or more; set it in the pod's
   template), or, left unset, one the pack generates at first start into `ComfyUI/user/__bcterminal/password`
   (readable only by ComfyUI's user; ComfyUI's log shows the file's path, never the password).
-- **Behind a proxy that already logs users in** (ComfyUI-Docker's Caddy, an OAuth proxy):
-  `BCTERMINAL_ALLOW_REMOTE=1` with `BCTERMINAL_PROXY_AUTH=1` and `BCTERMINAL_ALLOWED_HOSTS`: no second password.
+- **Behind a login proxy on the same machine** (ComfyUI-Docker's Caddy, an OAuth proxy, with ComfyUI on
+  `127.0.0.1` behind it): `BCTERMINAL_PROXY_AUTH=1`, and nothing else. No second password: the proxy's login is
+  the door, and the terminal answers only requests that come through it.
+- **RunPod**: its proxy hands ComfyUI an internal `Host`, so the terminal also accepts the pod's own proxy names
+  (`https://<RUNPOD_POD_ID>-<port>.proxy.runpod.net`) by itself. Another proxy that rewrites the `Host` needs
+  the page's public name in `BCTERMINAL_ALLOWED_HOSTS`; the panel's error names it.
 
 ## Settings
 
@@ -42,8 +46,8 @@ the panel says which setting to fix.
 | `BCTERMINAL_ALLOW_REMOTE` | off | `1` lets other machines use the terminal (a server, a pod), behind the password. Read [Security](#security) first. |
 | `BCTERMINAL_PASSWORD` | generated | With `BCTERMINAL_ALLOW_REMOTE=1`: the password, 12 characters or more. |
 | `BCTERMINAL_LOGIN_DAYS` | `30` | How long a login lasts, across ComfyUI restarts (0 to 365; 0: until ComfyUI stops). |
-| `BCTERMINAL_PROXY_AUTH` | off | With `BCTERMINAL_ALLOW_REMOTE=1`: `1` drops the password, for a proxy in front that logs users in itself. |
-| `BCTERMINAL_ALLOWED_HOSTS` | none | With `BCTERMINAL_ALLOW_REMOTE=1`: the names (comma-separated) the browser may reach ComfyUI by, such as `comfy.example.com`. |
+| `BCTERMINAL_PROXY_AUTH` | off | `1` turns the terminal on without a password, for a login proxy on the same machine in front of ComfyUI; only requests through it (from a loopback address) are answered. |
+| `BCTERMINAL_ALLOWED_HOSTS` | none | Under `BCTERMINAL_ALLOW_REMOTE=1` or `BCTERMINAL_PROXY_AUTH=1`: the public names (comma-separated) of the terminal's page when a proxy rewrites the `Host`, such as `comfy.example.com`. Not needed when the proxy keeps the `Host`, nor for RunPod's own proxy names. |
 | `BCTERMINAL_SHELL` | see below | The shell and its arguments, such as `/bin/zsh -l` or `cmd.exe`. |
 | `BCTERMINAL_MAX_SHELLS` | `10` | The most shells that run at once (1 to 100). |
 | `BCTERMINAL_REPLAY_KIB` | `256` | How much recent output (KiB) each shell keeps for a reconnecting page (0 to 16384). |
@@ -65,22 +69,26 @@ The pack's job is to make sure that is only you.
 
 **What it does**
 
-- **Local by default.** Without `BCTERMINAL_ALLOW_REMOTE=1` the terminal is on only when every address ComfyUI
+- **Local by default.** Without an opt-in the terminal is on only when every address ComfyUI
   listens on (`--listen`, by default `127.0.0.1`) is a loopback address, and each request must come straight
   from this machine: a request that a reverse proxy or tunnel forwarded (it carries `X-Forwarded-For`,
   `Forwarded`, `X-Real-IP` and the like) is refused. `--listen 0.0.0.0` turns it off, and the panel says why.
-- **A password only where others can reach it.** Under the opt-in: compared in constant time; a login gives the
+- **A password only where others can reach it.** Under `BCTERMINAL_ALLOW_REMOTE=1`: compared in constant time; a login gives the
   browser a random token in an HttpOnly, `SameSite=Strict` cookie (`Secure` over HTTPS) for
   `BCTERMINAL_LOGIN_DAYS`. The server keeps only a hash of each token bound to the password (`logins.json`
   next to the password file, readable only by ComfyUI's user): the file logs no one in, and a new password ends
   every login. The password is never sent back by any route and never written to the log.
 - **Wrong passwords slow down**: each failure doubles the wait before the next answer (from 0.5 s up to 30 s),
   counted per client address and in total, and attempts are checked one at a time. A success resets it.
-- **Host and Origin checks on every request and on the WebSocket**, in every mode: the `Host` must be a loopback
-  name or address, one of ComfyUI's listen addresses, or (under the opt-in) a name in
-  `BCTERMINAL_ALLOWED_HOSTS`, which stops DNS rebinding; an `Origin`, always required on POST, DELETE and the
-  WebSocket upgrade, must match the Host; `Sec-Fetch-Site`, when the browser sends it, must be `same-origin`. A
-  web page on another site cannot use your terminal. This does not rely on ComfyUI's own origin check (which acts
+- **Or a login proxy.** Under `BCTERMINAL_PROXY_AUTH=1` the proxy's login replaces the password, and the
+  terminal answers only requests from a loopback address, that is, through the proxy on this machine: a
+  request that reaches ComfyUI around the proxy is refused.
+- **Host and Origin checks on every request and on the WebSocket**, in every mode. An `Origin`, always required
+  on POST, DELETE and the WebSocket upgrade, must match the `Host` (under an opt-in, or name a page in
+  `BCTERMINAL_ALLOWED_HOSTS` or the RunPod pod's own proxy); `Sec-Fetch-Site`, when the browser sends it, must
+  be `same-origin`. A web page on another site cannot use your terminal. In local use the `Host` must also be a
+  loopback name or address or one of ComfyUI's listen addresses, which stops DNS rebinding; under an opt-in
+  the login does that (a page on another name has no login there), so a proxy may rewrite the `Host`. This does not rely on ComfyUI's own origin check (which acts
   only on loopback hosts, and which `--enable-cors-header` turns off).
 - **No command comes from a request.** Requests carry shell ids, keystrokes for a shell you are attached to, and
   terminal sizes. The shell and its arguments come only from the server's settings; a saved workflow or a
@@ -92,7 +100,8 @@ The pack's job is to make sure that is only you.
 **What it does not do**
 
 - It does not make an exposed ComfyUI safe. With `BCTERMINAL_ALLOW_REMOTE=1` the password is the only thing
-  between the network and a shell (with `BCTERMINAL_PROXY_AUTH=1`, the proxy's login is): put ComfyUI behind
+  between the network and a shell (with `BCTERMINAL_PROXY_AUTH=1`, the proxy's login is: a proxy without a login
+  hands a shell to everyone who reaches it): put ComfyUI behind
   HTTPS and an authenticating reverse proxy (or a VPN, or an SSH tunnel to a loopback ComfyUI, which needs no
   opt-in at all), and set a long `BCTERMINAL_PASSWORD`.
 - It does not protect against other users or processes on the same machine: in local use anything that runs on

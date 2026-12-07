@@ -65,22 +65,27 @@ class CreatedMessage(TypedDict):
     number: int
 
 
+# Who may use the terminal: LOCAL, this machine's own browser, without a password (no opt-in); PASSWORD, anyone
+# with the password (BCTERMINAL_ALLOW_REMOTE=1); PROXY, the login proxy on this machine (BCTERMINAL_PROXY_AUTH=1).
+LOCAL, PASSWORD, PROXY = "local", "password", "proxy"
+
+
 @dataclass
 class Terminal:
     """Everything the routes need, made once at ComfyUI's start."""
 
     off: str | None  # why the pack is off, or None
     addresses: tuple[str, ...]
-    allow_remote: bool
+    mode: str  # LOCAL, PASSWORD or PROXY
     allowed_hosts: tuple[str, ...]
     cookie: str  # the session cookie's name, with ComfyUI's port: cookies ignore ports
-    auth: security.Auth | None  # None: no password (local use, or an authenticating proxy in front)
+    auth: security.Auth | None  # None: no password (LOCAL, PROXY)
     registry: Registry | None
-    local: bool = False  # no opt-in: only this machine's own browser, directly, and no password
+    runpod_pod: str | None = None  # RUNPOD_POD_ID: this pod's proxy names are its pages (security.check_headers)
 
     def header_problem(self, request, websocket: bool = False) -> str | None:
-        return security.check_headers(request.method, request.headers, self.addresses, self.allow_remote,
-                                      self.allowed_hosts, websocket=websocket)
+        return security.check_headers(request.method, request.headers, self.addresses, self.mode != LOCAL,
+                                      self.allowed_hosts, websocket=websocket, runpod_pod=self.runpod_pod)
 
     def guard(self, request, login: bool = True, websocket: bool = False):
         """The shared check every handler calls first: a refusal response, or None to go on."""
@@ -94,7 +99,13 @@ class Terminal:
         return None
 
     def local_problem(self, request) -> str | None:
-        return security.local_problem(request.remote, request.headers) if self.local else None
+        """Why the peer may not use this mode, or None: LOCAL takes this machine's own browser only, PROXY its
+        login proxy only."""
+        if self.mode == LOCAL:
+            return security.local_problem(request.remote, request.headers)
+        if self.mode == PROXY:
+            return security.proxy_problem(request.remote)
+        return None
 
     def logged_in(self, request) -> bool:
         if self.auth is None:
@@ -280,25 +291,27 @@ def create(environ=None, listen: str = "127.0.0.1", port: int = 8188, base: str 
     cookie = f"bcterminal_{port}"
 
     def off(reason: str) -> Terminal:
-        return Terminal(reason, addresses, False, (), cookie, None, None)
+        return Terminal(reason, addresses, LOCAL, (), cookie, None, None)
 
     try:
         config = settings.load(environ)
     except settings.SettingsError as error:
         return off(str(error))
-    reason = security.off_reason(addresses, config.allow_remote)
+    reason = security.off_reason(addresses, config.allow_remote or config.proxy_auth)
     if reason is not None:
         return off(reason)
     command = ShellCommand(argv=config.shell or default_shell(environ), cwd=base or os.getcwd(),
                            env=settings.shell_environment(environ))
     registry = Registry(command, spawn, config.max_shells, config.replay_bytes)
+    if config.proxy_auth:
+        # A login proxy on this machine (ComfyUI-Docker's Caddy) is the door: only it may reach the terminal, and
+        # it has logged the user in.
+        return Terminal(None, addresses, PROXY, config.allowed_hosts, cookie, None, registry, config.runpod_pod)
     if not config.allow_remote:
         # Local use: ComfyUI listens on loopback only and each request must come from this machine's own browser,
         # not through a proxy (guard). Other machines cannot reach it, and the Host and Origin checks keep web
         # pages from using it: no password.
-        return Terminal(None, addresses, False, (), cookie, None, registry, local=True)
-    if config.proxy_auth:
-        return Terminal(None, addresses, True, config.allowed_hosts, cookie, None, registry)
+        return Terminal(None, addresses, LOCAL, (), cookie, None, registry)
     password = config.password
     if password is None:
         if password_folder is None:
@@ -316,7 +329,7 @@ def create(environ=None, listen: str = "127.0.0.1", port: int = 8188, base: str 
         except OSError as error:
             return off(f"the terminal's logins file cannot be used: {error}")
     auth = security.Auth(password, logins, lifetime)
-    return Terminal(None, addresses, config.allow_remote, config.allowed_hosts, cookie, auth, registry)
+    return Terminal(None, addresses, PASSWORD, config.allowed_hosts, cookie, auth, registry, config.runpod_pod)
 
 
 def register_routes() -> None:

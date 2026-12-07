@@ -34,7 +34,6 @@ def test_settings_read_every_variable():
     {"BCTERMINAL_MAX_SHELLS": "many"},
     {"BCTERMINAL_REPLAY_KIB": "-1"},
     {"BCTERMINAL_LOGIN_DAYS": "366"},
-    {"BCTERMINAL_PROXY_AUTH": "1"},
     {"BCTERMINAL_SHELL": '""'},
     {"BCTERMINAL_SHELL": "'/bin/sh"},
 ])
@@ -57,17 +56,29 @@ def test_shell_environment_drops_the_packs_settings():
 
 @pytest.mark.parametrize("listen", ["127.0.0.1", "::1", "localhost", "127.0.0.1,::1", "127.2.2.2"])
 def test_on_when_every_listen_address_is_loopback(listen):
-    assert security.off_reason(security.listen_addresses(listen), allow_remote=False) is None
+    assert security.off_reason(security.listen_addresses(listen), opt_in=False) is None
 
 
 @pytest.mark.parametrize("listen", ["0.0.0.0", "0.0.0.0,::", "127.0.0.1,192.168.1.5", "example.com", ""])
 def test_off_otherwise_with_the_reason(listen):
-    reason = security.off_reason(security.listen_addresses(listen), allow_remote=False)
+    reason = security.off_reason(security.listen_addresses(listen), opt_in=False)
     assert reason and "--listen" in reason
 
 
 def test_the_opt_in_turns_it_on():
-    assert security.off_reason(["0.0.0.0"], allow_remote=True) is None
+    assert security.off_reason(["0.0.0.0"], opt_in=True) is None
+
+
+def test_proxy_auth_alone_is_an_opt_in():
+    config = settings.load({"BCTERMINAL_PROXY_AUTH": "1"})
+    assert config.proxy_auth and not config.allow_remote
+
+
+def test_proxy_mode_answers_only_a_proxy_on_this_machine():
+    assert security.proxy_problem("127.0.0.1") is None
+    assert security.proxy_problem("::1") is None
+    assert "BCTERMINAL_PROXY_AUTH" in security.proxy_problem("203.0.113.9")
+    assert security.proxy_problem(None)
 
 
 # --- The password ----------------------------------------------------------------------------------------------
@@ -244,9 +255,10 @@ def test_tokens_are_bounded():
 LOOPBACK = ("127.0.0.1",)
 
 
-def check(method="GET", websocket=False, addresses=LOOPBACK, allow_remote=False, allowed=(), **headers):
+def check(method="GET", websocket=False, addresses=LOOPBACK, opt_in=False, allowed=(), runpod_pod=None, **headers):
     headers = {k.replace("_", "-"): v for k, v in headers.items()}
-    return security.check_headers(method, headers, addresses, allow_remote, allowed, websocket=websocket)
+    return security.check_headers(method, headers, addresses, opt_in, allowed, websocket=websocket,
+                                  runpod_pod=runpod_pod)
 
 
 def test_host_must_be_loopback_or_a_listen_address():
@@ -255,19 +267,49 @@ def test_host_must_be_loopback_or_a_listen_address():
     assert check(Host="[::1]:8188") is None
     assert check(Host="evil.example:8188")  # DNS rebinding
     assert check() == "the request has no Host header"
-    assert check(Host="10.0.0.5:8188", addresses=("10.0.0.5",), allow_remote=True) is None
+    assert check(Host="10.0.0.5:8188", addresses=("10.0.0.5",)) is None
+    assert check(Host="0.0.0.0:8188", addresses=("0.0.0.0",))  # a wildcard is not a name
 
 
-def test_allowed_hosts_count_only_under_the_opt_in():
-    assert check(Host="box.example.com", allowed=("box.example.com",))
-    assert check(Host="box.example.com", allow_remote=True, allowed=("box.example.com",)) is None
-    assert check(Host="0.0.0.0:8188", addresses=("0.0.0.0",), allow_remote=True)  # a wildcard is not a name
+def test_under_an_opt_in_the_login_not_the_host_stops_rebinding():
+    # A proxy may rewrite the Host (RunPod's hands ComfyUI an internal one), and a page on another name has no
+    # login there: the Host is not limited, the Origin still is.
+    assert check(Host="box.example.com", opt_in=True) is None
+    assert check("POST", Host="box.example.com", Origin="https://box.example.com", opt_in=True) is None
+    assert check("POST", Host="box.example.com", Origin="https://evil.example", opt_in=True)
+
+
+def test_allowed_hosts_name_the_page_behind_a_host_rewriting_proxy():
+    runpod = {"Host": "100.64.0.7:60123", "Origin": "https://pod1-8188.proxy.runpod.net"}
+    refused = check("POST", opt_in=True, **runpod)
+    assert refused and "add pod1-8188.proxy.runpod.net to BCTERMINAL_ALLOWED_HOSTS" in refused
+    assert check("POST", opt_in=True, allowed=("pod1-8188.proxy.runpod.net",), **runpod) is None
+    assert check(websocket=True, opt_in=True, allowed=("pod1-8188.proxy.runpod.net",), **runpod) is None
+    assert check("POST", opt_in=True, allowed=("pod1-8188.proxy.runpod.net",), Host="100.64.0.7:60123",
+                 Origin="https://pod1-8188.proxy.runpod.net.evil.example")
+    # Without an opt-in the names count for nothing: local use has no login to stop DNS rebinding.
+    assert check("POST", allowed=("pod1-8188.proxy.runpod.net",), **runpod)
+
+
+def test_in_a_runpod_pod_its_own_proxy_names_need_no_setting():
+    runpod = {"Host": "100.64.0.7:60123"}
+    assert check("POST", opt_in=True, runpod_pod="pod1", Origin="https://pod1-8188.proxy.runpod.net", **runpod) is None
+    assert check(websocket=True, opt_in=True, runpod_pod="pod1", Origin="https://pod1-3000.proxy.runpod.net",
+                 **runpod) is None
+    for other in ("https://pod2-8188.proxy.runpod.net", "https://xpod1-8188.proxy.runpod.net",
+                  "https://pod1-8188.proxy.runpod.net.evil.example", "https://pod1-x.proxy.runpod.net"):
+        assert check("POST", opt_in=True, runpod_pod="pod1", Origin=other, **runpod), other
+    assert check("POST", runpod_pod="pod1", Origin="https://pod1-8188.proxy.runpod.net", **runpod)  # no opt-in
+
+
+@pytest.mark.parametrize(("value", "pod"), [("ab12cd34", "ab12cd34"), (" AB12 ", "ab12"), ("", None),
+                                            ("a.b", None), ("x" * 65, None)])
+def test_the_runpod_pod_id_is_read_only_when_it_is_an_id(value, pod):
+    assert settings.load({"RUNPOD_POD_ID": value}).runpod_pod == pod
 
 
 def test_origin_must_match_the_host():
     assert check(Host="127.0.0.1:8188", Origin="http://127.0.0.1:8188") is None
-    assert check(Host="box.example.com", Origin="https://box.example.com", allow_remote=True,
-                 allowed=("box.example.com",)) is None
     assert check(Host="127.0.0.1:8188", Origin="http://127.0.0.1:9999")
     assert check(Host="127.0.0.1:8188", Origin="http://evil.example")
     assert check(Host="127.0.0.1:8188", Origin="null")
