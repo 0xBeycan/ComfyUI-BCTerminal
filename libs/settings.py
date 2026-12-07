@@ -50,11 +50,16 @@ def _shell(environ) -> tuple[str, ...] | None:
     value = environ.get("BCTERMINAL_SHELL", "").strip()
     if not value:
         return None
-    # On Windows the program's path keeps its backslashes: split as cmd.exe would read it.
+    windows = sys.platform == "win32"
     try:
-        argv = tuple(shlex.split(value, posix=sys.platform != "win32"))
+        # On Windows the path keeps its backslashes (non-POSIX splitting), and a part in double quotes, such as
+        # "C:\Program Files\PowerShell\7\pwsh.exe", loses them, as cmd.exe reads it.
+        parts = shlex.split(value, posix=not windows)
     except ValueError as error:  # an unclosed quote
         raise SettingsError(f"BCTERMINAL_SHELL cannot be read ({error}): check its quotes") from None
+    if windows:
+        parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
+    argv = tuple(parts)
     if not argv or not argv[0]:
         raise SettingsError("BCTERMINAL_SHELL is empty after quoting: give the shell's path, then its arguments")
     return argv

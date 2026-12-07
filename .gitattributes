@@ -1,0 +1,2 @@
+# Vendored files stay byte for byte as published (their checksums are tested): no line-ending conversion.
+vendor/** -text

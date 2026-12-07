@@ -31,12 +31,17 @@ def test_settings_read_every_variable():
     {"BCTERMINAL_MAX_SHELLS": "0"},
     {"BCTERMINAL_MAX_SHELLS": "many"},
     {"BCTERMINAL_REPLAY_KIB": "-1"},
-    {"BCTERMINAL_SHELL": "''"},
+    {"BCTERMINAL_SHELL": '""'},
     {"BCTERMINAL_SHELL": "'/bin/sh"},
 ])
 def test_settings_refuse_bad_values_by_name(environ):
     with pytest.raises(settings.SettingsError, match=next(iter(environ))):
         settings.load(environ)
+
+
+def test_a_quoted_shell_path_keeps_its_spaces():
+    config = settings.load({"BCTERMINAL_SHELL": '"/opt/my shell/sh" -l'})
+    assert config.shell == ("/opt/my shell/sh", "-l")
 
 
 def test_shell_environment_drops_the_packs_settings():
