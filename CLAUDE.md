@@ -121,15 +121,19 @@ after the security model below:
 - A bug found in ComfyUI or its frontend gets a cheap check first, in the clones under `../upstream/` (`origin` the
   fork, `upstream` Comfy-Org; `git fetch upstream` first), never in a new clone: `git log -L` on the lines that cause
   it shows the commit and pull request that wrote them (on purpose or not), and one `gh pr list --search` on that
-  file shows a fix already open or merged. If it is a bug, the owner is told in one message: the pack works around it
-  now, the workaround names the upstream pull request and is removed when the fix ships, and the fix goes upstream
-  unless a pull request for it exists already.
-- The upstream fix is a branch from `upstream/master` (`upstream/main` for the frontend), pushed to the fork; the
-  fork's default branch stays as it is. It follows the rules that repo's review bot enforces: its AGENTS.md, the
-  guides its `.coderabbit.yaml` names for the touched files, and its pull request template. Its commits carry no AI
-  co-author trailer and do not mention AI. A first pull request from the fork runs no CI until a maintainer approves
-  it, and waiting runs fail after 30 days, so the pull request asks the maintainer of the touched code to approve
-  them. A security vulnerability goes the way the repo's security policy says, not into a public pull request.
+  file shows a fix already open or merged. If it is a bug, the owner is told in one message and the pack fixes it for
+  itself. The pack's fix turns itself off when ComfyUI has the upstream fix: it checks for the fix itself (the
+  behaviour the fix changes), so the same work never runs twice and nobody has to track it; it may be deleted later,
+  when that code is touched anyway.
+- The upstream pull request is planned with the fix but opened last: its branch waits in the clone until the pack's
+  release that carries the fix is out, and the pull request links that release (the same fix, already shipped in the
+  pack). The two checks above run again just before it is opened. The branch starts from `upstream/master`
+  (`upstream/main` for the frontend) and is pushed to the fork; the fork's default branch stays as it is. It follows
+  the rules that repo's review bot enforces: its AGENTS.md, the guides its `.coderabbit.yaml` names for the touched
+  files, and its pull request template. Its commits carry no AI co-author trailer and do not mention AI. A first pull
+  request from the fork runs no CI until a maintainer approves it, and waiting runs fail after 30 days, so the pull
+  request asks the maintainer of the touched code to approve them. A security vulnerability goes the way the repo's
+  security policy says, not into a public pull request.
 
 ## Licences
 
