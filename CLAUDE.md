@@ -165,7 +165,7 @@ The pack's main selling point; `README.md`'s Security section is its user-facing
 
 ## Release (remaining)
 
-On the owner's word: the repo made public (the `pyproject.toml` URLs, the `[tool.comfy] Icon` URL, the Manager
-entry and git installs need it); `logo.png` and a 400x400 `icon.png` with `[tool.comfy] Icon`; the version the
-owner names as a GitHub Release, which runs `publish.yml`; a pull request adding the pack to
+On the owner's word: the repo made public (the `pyproject.toml` URLs, the `[tool.comfy] Icon` URL to the
+400x400 `icon.png`, the Manager entry and git installs need it); the version the owner names set in
+`pyproject.toml` and published as a GitHub Release, which runs `publish.yml`; a pull request adding the pack to
 Comfy-Org/ComfyUI-Manager's `custom-node-list.json`. Then `alpha` opens from `main` and this section is deleted.

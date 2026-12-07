@@ -59,4 +59,4 @@ PublisherId = "beycanai"
 DisplayName = "ComfyUI-BCTerminal"
 # The ComfyUI version the pack is built and tested on; nothing older is promised.
 requires-comfyui = ">=0.47.0"
-Icon = ""
+Icon = "https://raw.githubusercontent.com/0xBeycan/ComfyUI-BCTerminal/main/icon.png"
