@@ -1,0 +1,6 @@
+{
+  "queries": [
+    {"package": {"ecosystem": "npm", "name": "@xterm/xterm"}, "version": "6.0.0"},
+    {"package": {"ecosystem": "npm", "name": "@xterm/addon-fit"}, "version": "0.11.0"}
+  ]
+}

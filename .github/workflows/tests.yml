@@ -1,8 +1,8 @@
 name: Tests
 
-# Every gate of CLAUDE.md's "Tests and gates", in full, on each pull request to main and on demand: lint and
-# typecheck once, the Python suite on Linux (the floor 3.10 and 3.14), macOS and Windows (3.14), the frontend's
-# tests on Node 22.
+# Every gate of CLAUDE.md's "Tests and gates", in full, on each pull request to main and on demand: lint, typecheck
+# and the audit once, the Python suite on Linux (the floor 3.10 and 3.14), macOS and Windows (3.14), the
+# frontend's tests on Node 22.
 on:
   pull_request:
     branches: [main]
@@ -28,6 +28,20 @@ jobs:
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uvx ty@1.2.0 check
+      # Known vulnerabilities (OSV): uv.lock's packages for each platform the pack runs on (pywinpty is
+      # Windows-only), and the vendored xterm.js, which uv.lock does not hold (vendor/audit.json).
+      - name: Audit (Python)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          for platform in linux macos windows; do
+            uv audit --locked --preview-features audit-command --python-platform "$platform"
+          done
+      - name: Audit (vendored JavaScript)
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsS https://api.osv.dev/v1/querybatch -H 'Content-Type: application/json' \
+            -d @vendor/audit.json -o osv.json
+          jq -e '[.results[].vulns // [] | length] | add == 0' osv.json || { jq . osv.json; exit 1; }
 
   tests:
     strategy:

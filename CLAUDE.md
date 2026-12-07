@@ -38,7 +38,11 @@ development container (`docker compose exec -w /work/ComfyUI-BCTerminal comfyui 
 uv tool run ruff check .
 uv tool run ty@1.2.0 check
 TESTMON_DATAFILE=/cache/testmon/comfyui-bcterminal python -m pytest tests --testmon -q -rs   # affected tests only; a skip is red
+uv audit --locked --preview-features audit-command   # known vulnerabilities in uv.lock (OSV; needs the network)
 ```
+
+`uv audit` covers `uv.lock` only; CI also audits each platform (`pywinpty` is Windows-only) and the vendored
+xterm.js, whose versions `vendor/audit.json` lists. Raising a vendored version updates that file too.
 
 ty is pinned to an exact version, raised as its own change; it takes the Python version from
 `requires-python`, so it also holds the code to 3.10. pytest-testmon records which code each test runs in

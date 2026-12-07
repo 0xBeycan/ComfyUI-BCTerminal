@@ -2,6 +2,7 @@
 running server), and the vendored xterm.js: its checksums, its licences, and its absence from /extensions."""
 import glob
 import hashlib
+import json
 import os
 
 import bcterminal
@@ -18,6 +19,14 @@ VENDORED = {
     "vendor/addon-fit/addon-fit.mjs": "2d87e1bddc73be9111de8beee5370c3bb7aac9c94e18e6f245f02ca741ef1769",
     "vendor/addon-fit/LICENSE": "e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f",
 }
+
+
+def test_the_audit_asks_about_the_vendored_versions():
+    # CI sends vendor/audit.json to OSV as it is (uv audit sees only uv.lock): it must name what is vendored.
+    with open(os.path.join(PACK, "vendor", "audit.json"), encoding="utf-8") as file:
+        queries = json.load(file)["queries"]
+    assert {(q["package"]["ecosystem"], q["package"]["name"], q["version"]) for q in queries} == {
+        ("npm", "@xterm/xterm", "6.0.0"), ("npm", "@xterm/addon-fit", "0.11.0")}
 
 
 def test_registers_no_nodes():
