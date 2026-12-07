@@ -167,7 +167,7 @@ function showLogin(message = "") {
 		element("strong", { textContent: "Terminal password" }),
 		element("span", {
 			textContent:
-				"BCTERMINAL_PASSWORD, or the generated one in the file whose path ComfyUI's log shows at start (user/__bcterminal/password).",
+				"Asked once on this browser: the login is remembered, across ComfyUI restarts. The password is BCTERMINAL_PASSWORD, or the generated one in ComfyUI/user/__bcterminal/password.",
 		}),
 		form,
 		error,

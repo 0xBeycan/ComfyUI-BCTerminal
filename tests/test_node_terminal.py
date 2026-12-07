@@ -33,9 +33,10 @@ def comfyui_app(state: node.Terminal) -> web.Application:
     return app
 
 
-def make_state(tmp_path, listen="127.0.0.1", **environ) -> node.Terminal:
-    environ = {"BCTERMINAL_PASSWORD": PASSWORD, "PATH": os.environ.get("PATH", ""),
-               "PYTHON_BASIC_REPL": "1", **environ}
+def make_state(tmp_path, listen="127.0.0.1", remote=True, **environ) -> node.Terminal:
+    """The pack's state; by default under the opt-in with a password (the mode with every rule), else local use."""
+    environ = {"PATH": os.environ.get("PATH", ""), "PYTHON_BASIC_REPL": "1",
+               **({"BCTERMINAL_ALLOW_REMOTE": "1", "BCTERMINAL_PASSWORD": PASSWORD} if remote else {}), **environ}
     state = node.create(environ, listen=listen, port=8188, base=str(tmp_path),
                         password_folder=str(tmp_path / "__bcterminal"))
     if state.registry is not None:
@@ -131,7 +132,7 @@ def test_off_says_why_and_every_other_route_is_403(tmp_path, prefix):
             await client.ws(f"{prefix}/bcterminal/shells/x/ws")
         assert refused.value.status == 403
 
-    serve(make_state(tmp_path, listen="0.0.0.0"), test)
+    serve(make_state(tmp_path, listen="0.0.0.0", remote=False), test)
 
 
 def test_a_bad_setting_turns_it_off_with_the_setting_named(tmp_path):
@@ -151,6 +152,7 @@ def test_login_sets_a_strict_cookie_and_never_returns_the_password(tmp_path, pre
         assert status == 200
         cookie = response.cookies["bcterminal_8188"]
         assert cookie["httponly"] and cookie["samesite"] == "Strict" and cookie["path"] == "/"
+        assert cookie["max-age"] == str(30 * 86400)
         assert (await client.call("GET", f"{prefix}/bcterminal/status"))[1]["authenticated"] is True
         assert (await client.call("GET", f"{prefix}/bcterminal/shells"))[0] == 200
         await client.call("POST", f"{prefix}/bcterminal/logout")
@@ -160,11 +162,78 @@ def test_login_sets_a_strict_cookie_and_never_returns_the_password(tmp_path, pre
     serve(make_state(tmp_path), test)
 
 
+def test_a_login_survives_a_comfyui_restart(tmp_path):
+    token = {}
+
+    async def first(client):
+        await client.login()
+        token["value"] = client.session.cookie_jar.filter_cookies(client.server.make_url("/"))["bcterminal_8188"].value
+
+    async def second(client):
+        status, _, _ = await client.call("GET", "/bcterminal/shells", Cookie=f"bcterminal_8188={token['value']}")
+        assert status == 200
+
+    serve(make_state(tmp_path), first)
+    serve(make_state(tmp_path), second)  # a new process's state: the same password, the same logins file
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+def test_local_use_needs_no_password(tmp_path, prefix):
+    async def test(client):
+        _, body, _ = await client.call("GET", f"{prefix}/bcterminal/status")
+        assert body == {"enabled": True, "reason": None, "authenticated": True}
+        status, created, _ = await client.call("POST", f"{prefix}/bcterminal/shells", {"rows": 24, "cols": 80})
+        assert status == 201
+        ws = await client.ws(f"{prefix}/bcterminal/shells/{created['id']}/ws")
+        await read_until(ws, ">>>")
+        await ws.close()
+        assert (await client.call("POST", f"{prefix}/bcterminal/login", {"password": "x"}))[0] == 400
+        assert not (tmp_path / "__bcterminal" / "password").exists()  # nothing generated: no password here
+
+    serve(make_state(tmp_path, remote=False), test)
+
+
+@pytest.mark.parametrize("header", ["X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host", "CF-Connecting-IP"])
+def test_local_use_refuses_whatever_a_proxy_forwards(tmp_path, header):
+    # A proxy or tunnel on this machine (nginx, cloudflared, ngrok) reaches ComfyUI on loopback for other machines.
+    async def test(client):
+        _, body, _ = await client.call("GET", "/bcterminal/status", **{header: "203.0.113.9"})
+        assert body["enabled"] is False and "BCTERMINAL_ALLOW_REMOTE" in body["reason"]
+        assert (await client.call("GET", "/bcterminal/shells", **{header: "203.0.113.9"}))[0] == 403
+        assert (await client.call("POST", "/bcterminal/shells", {}, **{header: "203.0.113.9"}))[0] == 403
+        with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+            await client.ws("/bcterminal/shells/x/ws", **{header: "203.0.113.9"})
+        assert refused.value.status == 403
+
+    serve(make_state(tmp_path, remote=False), test)
+
+
+def test_local_use_keeps_the_host_and_origin_checks(tmp_path):
+    async def test(client):
+        assert (await client.call("GET", "/bcterminal/shells", Host="evil.example"))[0] == 403
+        assert (await client.call("POST", "/bcterminal/shells", {}, Origin="http://evil.example"))[0] == 403
+        assert (await client.call("POST", "/bcterminal/shells", {}, origin=False))[0] == 403
+
+    serve(make_state(tmp_path, remote=False), test)
+
+
+def test_behind_an_authenticating_proxy_no_password(tmp_path):
+    async def test(client):
+        headers = {"Host": "box.example.com", "Origin": "https://box.example.com", "X-Forwarded-For": "203.0.113.9"}
+        _, body, _ = await client.call("GET", "/bcterminal/status", **headers)
+        assert body == {"enabled": True, "reason": None, "authenticated": True}
+        assert (await client.call("POST", "/bcterminal/shells", {"rows": 24, "cols": 80}, **headers))[0] == 201
+        assert (await client.call("GET", "/bcterminal/shells", Host="evil.example"))[0] == 403
+
+    serve(make_state(tmp_path, BCTERMINAL_PASSWORD="", BCTERMINAL_PROXY_AUTH="1",
+                     BCTERMINAL_ALLOWED_HOSTS="box.example.com"), test)
+
+
 def test_generated_password_is_in_no_response_and_no_log(tmp_path, caplog, capsys):
     import logging
 
     with caplog.at_level(logging.DEBUG):
-        state = node.create({"PATH": os.environ.get("PATH", "")}, base=str(tmp_path),
+        state = node.create({"PATH": os.environ.get("PATH", ""), "BCTERMINAL_ALLOW_REMOTE": "1"}, base=str(tmp_path),
                             password_folder=str(tmp_path / "__bcterminal"))
     password = (tmp_path / "__bcterminal" / "password").read_text().strip()
     assert state.off is None and str(tmp_path / "__bcterminal") in caplog.text

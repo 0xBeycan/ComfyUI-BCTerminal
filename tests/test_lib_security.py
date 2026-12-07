@@ -4,6 +4,7 @@ import logging
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 from bcterminal.libs import security, settings
@@ -12,17 +13,18 @@ from bcterminal.libs import security, settings
 
 def test_settings_defaults():
     config = settings.load({})
-    assert config == settings.Settings(allow_remote=False, password=None, allowed_hosts=(), shell=None,
-                                       max_shells=10, replay_bytes=256 * 1024)
+    assert config == settings.Settings(allow_remote=False, proxy_auth=False, password=None, allowed_hosts=(), shell=None,
+                                       max_shells=10, replay_bytes=256 * 1024, login_days=30)
 
 
 def test_settings_read_every_variable():
     config = settings.load({"BCTERMINAL_ALLOW_REMOTE": "1", "BCTERMINAL_PASSWORD": "correct horse battery",
                             "BCTERMINAL_ALLOWED_HOSTS": " Box.Example.com, other ", "BCTERMINAL_SHELL": "/bin/zsh -l",
-                            "BCTERMINAL_MAX_SHELLS": "3", "BCTERMINAL_REPLAY_KIB": "64"})
+                            "BCTERMINAL_MAX_SHELLS": "3", "BCTERMINAL_REPLAY_KIB": "64", "BCTERMINAL_LOGIN_DAYS": "0"})
     assert config.allow_remote and config.password == "correct horse battery"
     assert config.allowed_hosts == ("box.example.com", "other")
     assert config.shell == ("/bin/zsh", "-l") and config.max_shells == 3 and config.replay_bytes == 64 * 1024
+    assert config.login_days == 0
 
 
 @pytest.mark.parametrize("environ", [
@@ -31,6 +33,8 @@ def test_settings_read_every_variable():
     {"BCTERMINAL_MAX_SHELLS": "0"},
     {"BCTERMINAL_MAX_SHELLS": "many"},
     {"BCTERMINAL_REPLAY_KIB": "-1"},
+    {"BCTERMINAL_LOGIN_DAYS": "366"},
+    {"BCTERMINAL_PROXY_AUTH": "1"},
     {"BCTERMINAL_SHELL": '""'},
     {"BCTERMINAL_SHELL": "'/bin/sh"},
 ])
@@ -159,6 +163,69 @@ def test_logins_are_checked_one_at_a_time():
         assert max(peak) == 1
 
     asyncio.run(main())
+
+
+class Now:
+    def __init__(self):
+        self.t = 1_000_000.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_a_login_outlives_a_restart_until_it_expires(tmp_path):
+    async def main():
+        now = Now()
+        logins = security.private_file(str(tmp_path / "__bcterminal"), security.LOGINS_FILE)
+        token = await security.Auth("the right password", logins, 3600, now=now).login("a", "the right password")
+        restarted = security.Auth("the right password", logins, 3600, now=now)
+        assert restarted.valid(token)
+        if sys.platform != "win32":
+            assert stat.S_IMODE(os.stat(logins).st_mode) == 0o600
+        stored = await asyncio.to_thread(Path(logins).read_text, encoding="utf-8")
+        assert token not in stored and "the right password" not in stored
+        now.t += 3601
+        assert not restarted.valid(token)
+        assert not security.Auth("the right password", logins, 3600, now=now).valid(token)
+
+    asyncio.run(main())
+
+
+def test_a_new_password_ends_every_login(tmp_path):
+    async def main():
+        logins = security.private_file(str(tmp_path), security.LOGINS_FILE)
+        token = await security.Auth("the right password", logins, 3600).login("a", "the right password")
+        assert not security.Auth("another long password", logins, 3600).valid(token)
+
+    asyncio.run(main())
+
+
+def test_logout_is_kept_across_a_restart(tmp_path):
+    async def main():
+        logins = security.private_file(str(tmp_path), security.LOGINS_FILE)
+        auth = security.Auth("the right password", logins, 3600)
+        token = await auth.login("a", "the right password")
+        auth.logout(token)
+        assert not security.Auth("the right password", logins, 3600).valid(token)
+
+    asyncio.run(main())
+
+
+def test_without_a_lifetime_nothing_is_written(tmp_path):
+    async def main():
+        logins = str(tmp_path / "logins.json")
+        auth = security.Auth("the right password", logins, 0)
+        assert auth.valid(await auth.login("a", "the right password"))
+        assert not os.path.exists(logins)
+
+    asyncio.run(main())
+
+
+def test_a_broken_logins_file_is_ignored(tmp_path):
+    logins = tmp_path / "logins.json"
+    for content in ["not json", "[]", '{"logins": [["zz", 1e12]]}', '{"logins": 5}']:
+        logins.write_text(content)
+        assert not security.Auth("the right password", str(logins), 3600).valid("anything")
 
 
 def test_tokens_are_bounded():

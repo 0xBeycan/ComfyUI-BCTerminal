@@ -74,8 +74,9 @@ class Terminal:
     allow_remote: bool
     allowed_hosts: tuple[str, ...]
     cookie: str  # the session cookie's name, with ComfyUI's port: cookies ignore ports
-    auth: security.Auth | None
+    auth: security.Auth | None  # None: no password (local use, or an authenticating proxy in front)
     registry: Registry | None
+    local: bool = False  # no opt-in: only this machine's own browser, directly, and no password
 
     def header_problem(self, request, websocket: bool = False) -> str | None:
         return security.check_headers(request.method, request.headers, self.addresses, self.allow_remote,
@@ -85,15 +86,20 @@ class Terminal:
         """The shared check every handler calls first: a refusal response, or None to go on."""
         if self.off is not None:
             return _error(403, self.off)
-        problem = self.header_problem(request, websocket)
+        problem = self.header_problem(request, websocket) or self.local_problem(request)
         if problem is not None:
             return _error(403, problem)
         if login and not self.logged_in(request):
             return _error(401, "log in to the terminal first")
         return None
 
+    def local_problem(self, request) -> str | None:
+        return security.local_problem(request.remote, request.headers) if self.local else None
+
     def logged_in(self, request) -> bool:
-        return self.auth is not None and self.auth.valid(request.cookies.get(self.cookie))
+        if self.auth is None:
+            return True  # no password here: local use, or a proxy in front that logs users in
+        return self.auth.valid(request.cookies.get(self.cookie))
 
 
 def _json(data, status: int = 200):
@@ -153,8 +159,9 @@ def add_routes(routes, terminal: Terminal) -> None:
         problem = terminal.header_problem(request)
         if problem is not None:
             return _error(403, problem)
-        message: StatusMessage = {"enabled": terminal.off is None, "reason": terminal.off,
-                                  "authenticated": terminal.off is None and terminal.logged_in(request)}
+        reason = terminal.off or terminal.local_problem(request)
+        message: StatusMessage = {"enabled": reason is None, "reason": reason,
+                                  "authenticated": reason is None and terminal.logged_in(request)}
         return _json(message)
 
     @routes.post("/bcterminal/login")
@@ -162,14 +169,16 @@ def add_routes(routes, terminal: Terminal) -> None:
         refusal = terminal.guard(request, login=False)
         if refusal is not None:
             return refusal
-        assert terminal.auth is not None
+        if terminal.auth is None:
+            return _error(400, "the terminal has no password here: nothing to log in to")
         password = (await _body(request)).get("password")
         token = await terminal.auth.login(request.remote or "", password)
         if token is None:
             return _error(403, "wrong password")
         response = _json({"authenticated": True})
+        lifetime = int(terminal.auth.lifetime) or None  # None: a session cookie, gone with the browser
         response.set_cookie(terminal.cookie, token, path="/", httponly=True, samesite="Strict",
-                            secure=_secure(request))
+                            secure=_secure(request), max_age=lifetime)
         return response
 
     @routes.post("/bcterminal/logout")
@@ -177,7 +186,8 @@ def add_routes(routes, terminal: Terminal) -> None:
         refusal = terminal.guard(request, login=False)
         if refusal is not None:
             return refusal
-        assert terminal.auth is not None
+        if terminal.auth is None:
+            return _error(400, "the terminal has no password here: nothing to log out of")
         terminal.auth.logout(request.cookies.get(terminal.cookie))
         response = _json({"authenticated": False})
         response.del_cookie(terminal.cookie, path="/")
@@ -279,6 +289,16 @@ def create(environ=None, listen: str = "127.0.0.1", port: int = 8188, base: str 
     reason = security.off_reason(addresses, config.allow_remote)
     if reason is not None:
         return off(reason)
+    command = ShellCommand(argv=config.shell or default_shell(environ), cwd=base or os.getcwd(),
+                           env=settings.shell_environment(environ))
+    registry = Registry(command, spawn, config.max_shells, config.replay_bytes)
+    if not config.allow_remote:
+        # Local use: ComfyUI listens on loopback only and each request must come from this machine's own browser,
+        # not through a proxy (guard). Other machines cannot reach it, and the Host and Origin checks keep web
+        # pages from using it: no password.
+        return Terminal(None, addresses, False, (), cookie, None, registry, local=True)
+    if config.proxy_auth:
+        return Terminal(None, addresses, True, config.allowed_hosts, cookie, None, registry)
     password = config.password
     if password is None:
         if password_folder is None:
@@ -288,11 +308,15 @@ def create(environ=None, listen: str = "127.0.0.1", port: int = 8188, base: str 
         except (OSError, ValueError) as error:
             return off(f"the terminal's password file cannot be used: {error}")
         log.info("[BCTerminal] the terminal's password is in %s (readable by this user only)", path)
-    command = ShellCommand(argv=config.shell or default_shell(environ), cwd=base or os.getcwd(),
-                           env=settings.shell_environment(environ))
-    registry = Registry(command, spawn, config.max_shells, config.replay_bytes)
-    return Terminal(None, addresses, config.allow_remote, config.allowed_hosts, cookie, security.Auth(password),
-                    registry)
+    lifetime = config.login_days * 86400
+    logins = None
+    if lifetime and password_folder is not None:
+        try:
+            logins = security.private_file(password_folder, security.LOGINS_FILE)
+        except OSError as error:
+            return off(f"the terminal's logins file cannot be used: {error}")
+    auth = security.Auth(password, logins, lifetime)
+    return Terminal(None, addresses, config.allow_remote, config.allowed_hosts, cookie, auth, registry)
 
 
 def register_routes() -> None:

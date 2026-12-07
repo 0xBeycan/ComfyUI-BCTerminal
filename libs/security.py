@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import hmac
 import ipaddress
+import json
 import os
 import secrets
 import time
@@ -13,6 +14,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 
 PASSWORD_FILE = "password"
+LOGINS_FILE = "logins.json"
 TOKEN_LIMIT = 64  # logged-in browsers kept; the oldest is dropped beyond this
 FAILURE_DELAY_BASE = 0.5  # seconds before the answer to the first wrong password
 FAILURE_DELAY_CAP = 30.0  # the most a wrong-password delay grows to
@@ -65,11 +67,16 @@ def _inside(folder: str, path: str) -> str:
     return resolved
 
 
+def private_file(folder: str, name: str) -> str:
+    """The path of name in folder (made 0700 if missing), checked to stay inside it, links followed."""
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    return _inside(folder, os.path.join(folder, name))
+
+
 def generated_password(folder: str) -> tuple[str, str]:
     """The password kept in folder/password (0600, the process owner's only), made at the first start.
     Returns (password, path). The password is never logged; the caller logs the path."""
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    path = _inside(folder, os.path.join(folder, PASSWORD_FILE))
+    path = private_file(folder, PASSWORD_FILE)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     except FileExistsError:
@@ -91,17 +98,54 @@ def _digest(value: str) -> bytes:
 
 
 class Auth:
-    """The password check and the tokens of logged-in browsers, held in memory: a restart asks again."""
+    """The password check and the tokens of logged-in browsers.
 
-    def __init__(self, password: str, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
+    A token is kept only as sha256(password, token): the logins file (0600, next to the password file) lets no one
+    log in, and a new password ends every login. With a logins file a login outlives ComfyUI's restarts until its
+    lifetime ends; without one (lifetime 0) it lasts until ComfyUI stops."""
+
+    def __init__(self, password: str, logins: str | None = None, lifetime: float = 0.0,
+                 now: Callable[[], float] = time.time, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep):
+        self._secret = password
         self._password = _digest(password)
-        self._tokens: OrderedDict[bytes, None] = OrderedDict()  # sha256 of each token
-        self._clock = clock
+        self._logins = logins if lifetime > 0 else None
+        self.lifetime = lifetime
+        self._tokens: OrderedDict[bytes, float] = OrderedDict()  # digest -> expiry (epoch seconds, inf: none)
+        self._now = now
         self._sleep = sleep
         self._lock = asyncio.Lock()
         self._failures: OrderedDict[str, int] = OrderedDict()  # per client address
         self._total_failures = 0
+        self._load()
+
+    def _token_digest(self, token: str) -> bytes:
+        return _digest(self._secret + "\0" + token)
+
+    def _load(self) -> None:
+        """The logins of earlier runs that have not expired; an unreadable file is treated as empty."""
+        if self._logins is None or not os.path.exists(self._logins):
+            return
+        try:
+            with open(self._logins, encoding="utf-8") as file:
+                entries = json.load(file).get("logins", [])
+            now = self._now()
+            for digest, expiry in entries:
+                if isinstance(expiry, (int, float)) and expiry > now:
+                    self._tokens[bytes.fromhex(digest)] = float(expiry)
+        except (OSError, ValueError, TypeError, AttributeError):
+            self._tokens.clear()
+        while len(self._tokens) > TOKEN_LIMIT:
+            self._tokens.popitem(last=False)
+
+    def _save(self) -> None:
+        """Writes the logins file whole (a new file, 0600, moved over the old one)."""
+        if self._logins is None:
+            return
+        temporary = f"{self._logins}.{secrets.token_hex(4)}.tmp"
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump({"logins": [[d.hex(), e] for d, e in self._tokens.items()]}, file)
+        os.replace(temporary, self._logins)
 
     def delay(self, client: str) -> float:
         """Seconds a login from client waits before its password is checked: doubling with each failure, from
@@ -130,24 +174,48 @@ class Auth:
 
     def _issue(self) -> str:
         token = secrets.token_urlsafe(32)
-        self._tokens[_digest(token)] = None
+        now = self._now()
+        for digest in [d for d, e in self._tokens.items() if e <= now]:
+            del self._tokens[digest]
+        self._tokens[self._token_digest(token)] = now + self.lifetime if self.lifetime > 0 else float("inf")
         while len(self._tokens) > TOKEN_LIMIT:
             self._tokens.popitem(last=False)
+        self._save()
         return token
 
     def valid(self, token: str | None) -> bool:
         """Whether token is a live session token; compared in constant time against every one."""
         if not token:
             return False
-        digest = _digest(token)
+        digest = self._token_digest(token)
+        now = self._now()
         found = False
-        for known in self._tokens:
-            found |= hmac.compare_digest(digest, known)
+        for known, expiry in self._tokens.items():
+            found |= hmac.compare_digest(digest, known) and expiry > now
         return found
 
     def logout(self, token: str | None) -> None:
-        if token:
-            self._tokens.pop(_digest(token), None)
+        if token and self._tokens.pop(self._token_digest(token), None) is not None:
+            self._save()
+
+
+# --- Local use ------------------------------------------------------------------------------------------------
+
+# Headers a reverse proxy or tunnel adds: their presence means the request did not come from this machine's own
+# browser, even when the proxy reached ComfyUI on a loopback address.
+FORWARDING_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP",
+                      "CF-Connecting-IP", "True-Client-IP", "X-Original-Forwarded-For")
+
+
+def local_problem(remote: str | None, headers: Mapping[str, str]) -> str | None:
+    """Why a request without a password is refused, or None: it must come from this machine (a loopback peer)
+    and not through a proxy or tunnel that forwards other machines' requests."""
+    proxied = [h for h in FORWARDING_HEADERS if h in headers]
+    if proxied or not remote or not is_loopback(remote):
+        return ("the terminal is reached from another machine or through a proxy, and without "
+                "BCTERMINAL_ALLOW_REMOTE=1 it opens only for this machine's own browser (see the README's Security "
+                "section)")
+    return None
 
 
 # --- Host, Origin, Sec-Fetch-Site ------------------------------------------------------------------------------

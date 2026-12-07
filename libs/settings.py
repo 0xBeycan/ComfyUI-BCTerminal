@@ -17,11 +17,13 @@ class SettingsError(ValueError):
 @dataclass(frozen=True)
 class Settings:
     allow_remote: bool  # BCTERMINAL_ALLOW_REMOTE=1: on even when ComfyUI listens on a non-loopback address
+    proxy_auth: bool  # BCTERMINAL_PROXY_AUTH=1: under the opt-in, no password: a proxy in front logs users in
     password: str | None  # BCTERMINAL_PASSWORD, else None: the pack generates one (libs/security.py)
     allowed_hosts: tuple[str, ...]  # BCTERMINAL_ALLOWED_HOSTS, lower case; honoured only under the opt-in
     shell: tuple[str, ...] | None  # BCTERMINAL_SHELL split into argv, else None: the platform's default
     max_shells: int  # BCTERMINAL_MAX_SHELLS
     replay_bytes: int  # BCTERMINAL_REPLAY_KIB in bytes: the recent output a reconnect replays
+    login_days: int  # BCTERMINAL_LOGIN_DAYS: how long a login lasts, across restarts; 0: until ComfyUI stops
 
 
 def _flag(environ, name: str) -> bool:
@@ -73,13 +75,20 @@ def load(environ=None) -> Settings:
         raise SettingsError(f"BCTERMINAL_PASSWORD is shorter than {MIN_PASSWORD_LENGTH} characters: set a longer "
                             "one, or leave it unset to have one generated")
     hosts = tuple(h.strip().lower() for h in environ.get("BCTERMINAL_ALLOWED_HOSTS", "").split(",") if h.strip())
+    allow_remote = _flag(environ, "BCTERMINAL_ALLOW_REMOTE")
+    proxy_auth = _flag(environ, "BCTERMINAL_PROXY_AUTH")
+    if proxy_auth and not allow_remote:
+        raise SettingsError("BCTERMINAL_PROXY_AUTH=1 is for a ComfyUI reached through an authenticating proxy: set "
+                            "BCTERMINAL_ALLOW_REMOTE=1 with it, or unset it")
     return Settings(
-        allow_remote=_flag(environ, "BCTERMINAL_ALLOW_REMOTE"),
+        allow_remote=allow_remote,
+        proxy_auth=proxy_auth,
         password=password,
         allowed_hosts=hosts,
         shell=_shell(environ),
         max_shells=_count(environ, "BCTERMINAL_MAX_SHELLS", 10, 1, 100),
         replay_bytes=_count(environ, "BCTERMINAL_REPLAY_KIB", 256, 0, 16384) * 1024,
+        login_days=_count(environ, "BCTERMINAL_LOGIN_DAYS", 30, 0, 365),
     )
 
 

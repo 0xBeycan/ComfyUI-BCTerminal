@@ -238,6 +238,12 @@ the owner can reverse any of them.
    holds; delete and shutdown leave no shell.
 
 5. **Security rules** (done), each with its own test.
+   **Owner's decision, 2026-12-07** (it replaces the password-for-everyone rule below): the security is against
+   other machines, and must not cost the user friction. Local use (no opt-in: loopback listen, a loopback peer,
+   no forwarding header) has no password. Under the opt-in a password, entered once per browser: logins last
+   `BCTERMINAL_LOGIN_DAYS` (30) across restarts, kept as hashes bound to the password in
+   `user/__bcterminal/logins.json`. `BCTERMINAL_PROXY_AUTH=1` (with the opt-in) drops the password where a proxy in
+   front logs users in (ComfyUI-Docker's Caddy, step 10). Host / Origin / Sec-Fetch-Site hold in every mode.
    - Off unless every `--listen` address is loopback, or the opt-in `BCTERMINAL_ALLOW_REMOTE=1` is set. Off: the
      status route says why and every other route answers 403.
    - Its own password: `BCTERMINAL_PASSWORD` (12 characters or more), or generated at first start. The brief
