@@ -243,11 +243,11 @@ the owner can reverse any of them.
    no forwarding header) has no password. Under the opt-in a password, entered once per browser: logins last
    `BCTERMINAL_LOGIN_DAYS` (30) across restarts, kept as hashes bound to the password in
    `user/__bcterminal/logins.json`. `BCTERMINAL_PROXY_AUTH=1`, alone, is the other opt-in: no password, a login
-   proxy on the same machine is the door (ComfyUI-Docker's Caddy, step 10), and only a loopback peer is answered.
+   proxy on the same machine is the door, and only a loopback peer is answered.
    Origin / Sec-Fetch-Site hold in every mode; the Host allowlist holds in local use only, since under an opt-in
    the login stops DNS rebinding and a proxy may rewrite the Host. RunPod's proxy does (it hands ComfyUI an
-   internal Host while the browser's Origin is `https://<pod>-<port>.proxy.runpod.net`: ComfyUI-Docker's
-   `rootfs/ui/start.d/50-ui.sh`, and alstomli/llm-inference-server PR #14), so under an opt-in an Origin may
+   internal Host while the browser's Origin is `https://<pod>-<port>.proxy.runpod.net`:
+   alstomli/llm-inference-server PR #14, tlockney/ganymede PR #551), so under an opt-in an Origin may
    also name a page in `BCTERMINAL_ALLOWED_HOSTS` or, with `RUNPOD_POD_ID` set, that pod's own proxy names.
    Chromium sends no `Sec-Fetch-Site` on a WebSocket handshake (checked 2026-12-07), so the Origin is the
    upgrade's only same-site signal.
@@ -326,15 +326,5 @@ the owner can reverse any of them.
    and git installs). When the owner calls it the first release, `alpha` opens from `main`.
    Verified by: the repo is public; the registry page and the Manager PR exist; `uv sync`, ruff and the suite
    pass on `main`.
-
-10. **ComfyUI-Docker integration** (work in the owner's 0xBeycan/ComfyUI-Docker repo, after step 9). The ui
-    image already runs ComfyUI on 127.0.0.1:18188 behind Caddy's login, so the pack needs one setting there:
-    `BCTERMINAL_PROXY_AUTH=1` in the ui stage's `ENV` (hooks run as child processes, so `start.d` cannot set
-    ComfyUI's environment). RunPod's names come from `RUNPOD_POD_ID`, vast.ai and local runs keep the Host. Then
-    the image installs the pack, drops `/opt/comfyui_docker/web/terminal.js` and Caddy's `@terminals` handle.
-    Check on a RunPod pod first: Caddy's `@foreign_origin` compares a request without `Sec-Fetch-Site` (every
-    WebSocket handshake) against `{http.request.hostport}`; if RunPod's Host reaching Caddy is the internal one,
-    it refuses the terminal's WebSocket, and the pod's public origin must be allowed there too. This pack never
-    depends on the image and reads nothing image-specific.
-    Verified by: the image's own checks and smoke test. Last: the lasting rules of this plan (the security
-    model, the settings) move into the sections above, and this section is deleted.
+   Last: the lasting rules of this plan (the security model, the settings) move into the sections above, and
+   this section is deleted.

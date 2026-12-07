@@ -304,8 +304,8 @@ def create(environ=None, listen: str = "127.0.0.1", port: int = 8188, base: str 
                            env=settings.shell_environment(environ))
     registry = Registry(command, spawn, config.max_shells, config.replay_bytes)
     if config.proxy_auth:
-        # A login proxy on this machine (ComfyUI-Docker's Caddy) is the door: only it may reach the terminal, and
-        # it has logged the user in.
+        # A login proxy on this machine is the door: only it may reach the terminal, and it has logged the
+        # user in.
         return Terminal(None, addresses, PROXY, config.allowed_hosts, cookie, None, registry, config.runpod_pod)
     if not config.allow_remote:
         # Local use: ComfyUI listens on loopback only and each request must come from this machine's own browser,

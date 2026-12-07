@@ -29,7 +29,7 @@ Then open the bottom panel (the terminal icon in the sidebar, or the Logs toggle
   manager can fill it in. The password is `BCTERMINAL_PASSWORD` (12 characters or more; set it in the pod's
   template), or, left unset, one the pack generates at first start into `ComfyUI/user/__bcterminal/password`
   (readable only by ComfyUI's user; ComfyUI's log shows the file's path, never the password).
-- **Behind a login proxy on the same machine** (ComfyUI-Docker's Caddy, an OAuth proxy, with ComfyUI on
+- **Behind a login proxy on the same machine** (Caddy or nginx with a login, an OAuth proxy, with ComfyUI on
   `127.0.0.1` behind it): `BCTERMINAL_PROXY_AUTH=1`, and nothing else. No second password: the proxy's login is
   the door, and the terminal answers only requests that come through it.
 - **RunPod**: its proxy hands ComfyUI an internal `Host`, so the terminal also accepts the pod's own proxy names
