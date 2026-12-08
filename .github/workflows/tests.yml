@@ -15,16 +15,19 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      # setup-uv publishes no moving major tag after v7: pin a full tag.
+      - uses: actions/checkout@v7.0.1
+      # setup-uv publishes no moving major tag after v7: pin a full tag. Without a version it installs uv's latest:
+      # uv is pinned too, the version ComfyUI-Docker's images carry.
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.13"
       - name: Install (uv.lock as committed)
         id: install
         run: uv sync --locked
       # Each check runs even when an earlier one failed, so one run reports all of them.
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uvx ruff check .
+        run: uvx ruff@0.17.6 check .
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uvx ty@1.2.0 check
@@ -56,8 +59,10 @@ jobs:
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.13"
       - name: Install (uv.lock as committed)
         run: uv sync --locked
       - name: Tests (a skip is red)
@@ -72,9 +77,9 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: 22
+          node-version: 22.23.5
       - name: Frontend tests
         run: node --test "tests/web/*.test.mjs"
