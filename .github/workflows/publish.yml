@@ -1,6 +1,6 @@
 name: Publish to Comfy registry
 
-# Publishes when a GitHub Release is published, as ComfyUI-BCNodes and ComfyUI-BCVideoNodes do, or by hand.
+# Publishes when a GitHub Release is published, or by hand.
 on:
   workflow_dispatch:
   release:

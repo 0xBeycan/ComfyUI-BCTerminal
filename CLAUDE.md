@@ -44,8 +44,8 @@ uv audit --locked --preview-features audit-command   # known vulnerabilities in 
 `uv audit` covers `uv.lock` only; CI also audits each platform (`pywinpty` is Windows-only) and the vendored
 xterm.js, whose versions `vendor/audit.json` lists. Raising a vendored version updates that file too.
 
-Every tool is pinned to an exact version, here and in `.github/workflows/` (ruff, ty, uv 0.13.13 as ComfyUI-Docker's
-images carry it, Node 22.23.5 in CI, the actions), each raised as its own change. ty takes the Python version from
+Every tool is pinned to an exact version, here and in `.github/workflows/` (ruff, ty, uv 0.13.13, Node
+22.23.5 in CI, the actions), each raised as its own change. ty takes the Python version from
 `requires-python`, so it also holds the code to 3.10. pytest-testmon records which code each test runs in
 `TESTMON_DATAFILE` (the container's cache volume, one file per pack) and selects only the tests a change reaches;
 its first run, and a run without that file, runs them all. The full suite (`python -m pytest tests -q -rs`) runs
@@ -64,7 +64,7 @@ run only when the owner asks.
 - The root `__init__.py` only registers: `NODE_CLASS_MAPPINGS` and `NODE_DISPLAY_NAME_MAPPINGS` stay empty (no
   nodes), `WEB_DIRECTORY = "./web"`, and the HTTP routes through a `register_routes()` that returns at once
   outside a running server.
-- Two layers, one-way (`nodes -> libs`), as in ComfyUI-BCNodes:
+- Two layers, one-way (`nodes -> libs`):
   - `nodes/`: the ComfyUI surface: the PromptServer routes, the WebSocket handler, the startup and shutdown
     hooks. The only layer that imports `server`, `aiohttp`, `comfy.*` or `folder_paths`.
   - `libs/`: the rest, ComfyUI-free: the PTY backends, the shell sessions, the security rules. Standard library
@@ -117,8 +117,8 @@ after the security model below:
   the PR's `Tests` check has passed. A release is cut from `main`.
 - `.github/workflows/tests.yml` runs every gate of "Tests and gates" on each pull request to `main` and on
   demand.
-  `.github/workflows/publish.yml` publishes to the Comfy Registry when a GitHub Release is published, as in
-  ComfyUI-BCNodes and ComfyUI-BCVideoNodes, or when started by hand (`workflow_dispatch`).
+  `.github/workflows/publish.yml` publishes to the Comfy Registry when a GitHub Release is published, or
+  when started by hand (`workflow_dispatch`).
 - A bug found in ComfyUI or its frontend: the pack fixes it for itself where it needs it. The fix turns itself off
   when ComfyUI has the upstream fix: it checks for the fix itself (the behaviour the fix changes), so the same work
   never runs twice and nobody has to track it; it may be deleted later, when that code is touched anyway.

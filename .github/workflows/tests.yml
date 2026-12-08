@@ -16,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      # setup-uv publishes no moving major tag after v7: pin a full tag. Without a version it installs uv's latest:
-      # uv is pinned too, the version ComfyUI-Docker's images carry.
+      # setup-uv publishes no moving major tag after v7: pin a full tag. Without a version it installs uv's latest,
+      # so uv is pinned too.
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.13"
