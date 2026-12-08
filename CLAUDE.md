@@ -118,22 +118,25 @@ after the security model below:
   demand.
   `.github/workflows/publish.yml` publishes to the Comfy Registry when a GitHub Release is published, as in
   ComfyUI-BCNodes and ComfyUI-BCVideoNodes, or when started by hand (`workflow_dispatch`).
-- A bug found in ComfyUI or its frontend gets a cheap check first, in the clones under `../upstream/` (`origin` the
-  fork, `upstream` Comfy-Org; `git fetch upstream` first), never in a new clone: `git log -L` on the lines that cause
-  it shows the commit and pull request that wrote them (on purpose or not), and one `gh pr list --search` on that
-  file shows a fix already open or merged. If it is a bug, the owner is told in one message and the pack fixes it for
-  itself. The pack's fix turns itself off when ComfyUI has the upstream fix: it checks for the fix itself (the
-  behaviour the fix changes), so the same work never runs twice and nobody has to track it; it may be deleted later,
-  when that code is touched anyway.
-- The upstream pull request is planned with the fix but opened last: its branch waits in the clone until the pack's
-  release that carries the fix is out, and the pull request links that release (the same fix, already shipped in the
-  pack). The two checks above run again just before it is opened. The branch starts from `upstream/master`
-  (`upstream/main` for the frontend) and is pushed to the fork; the fork's default branch stays as it is. It follows
-  the rules that repo's review bot enforces: its AGENTS.md, the guides its `.coderabbit.yaml` names for the touched
-  files, and its pull request template. Its commits carry no AI co-author trailer and do not mention AI. A first pull
-  request from the fork runs no CI until a maintainer approves it, and waiting runs fail after 30 days, so the pull
-  request asks the maintainer of the touched code to approve them. A security vulnerability goes the way the repo's
-  security policy says, not into a public pull request.
+- A bug found in ComfyUI or its frontend: the pack fixes it for itself where it needs it. The fix turns itself off
+  when ComfyUI has the upstream fix: it checks for the fix itself (the behaviour the fix changes), so the same work
+  never runs twice and nobody has to track it; it may be deleted later, when that code is touched anyway.
+- The owner is told in one message: what the bug is, where it is (the file and the lines), and the pack's fix; then
+  asked whether to report it upstream. Nothing is done on GitHub unless the owner asks: no search, no fork, no
+  branch, no issue, no pull request. Reporting upstream is never part of a change to this pack, a contributor's
+  included.
+- When the owner asks to report it: a cheap check first, in a clone of ComfyUI (or ComfyUI_frontend): the one on the
+  machine if there is one, fetched first, else a new clone. `git log -L` on the lines that cause it shows the commit
+  and pull request that wrote them (on purpose or not), and one `gh pr list --search` on that file shows a fix
+  already open or merged.
+- The pull request is opened last: its branch waits until the pack's release that carries the fix is out, and the
+  pull request links that release (the same fix, already shipped in the pack). The two checks above run again just
+  before it is opened. The branch starts from Comfy-Org's `master` (`main` for the frontend) and is pushed to a fork;
+  the fork's default branch stays as it is. It follows the rules that repo's review bot enforces: its AGENTS.md, the
+  guides its `.coderabbit.yaml` names for the touched files, and its pull request template. Its commits carry no AI
+  co-author trailer and do not mention AI. A first pull request from the fork runs no CI until a maintainer approves
+  it, and waiting runs fail after 30 days, so the pull request asks the maintainer of the touched code to approve
+  them. A security vulnerability goes the way the repo's security policy says, not into a public pull request.
 
 ## Licences
 
